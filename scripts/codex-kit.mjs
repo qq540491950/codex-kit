@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const __filename = fileURLToPath(import.meta.url);
+const __filename = fs.realpathSync(fileURLToPath(import.meta.url));
 const __dirname = path.dirname(__filename);
 const KIT_ROOT = path.resolve(__dirname, '..');
 const TEMPLATE_AGENTS_PATH = path.join(KIT_ROOT, 'templates', 'AGENTS.md');
@@ -31,8 +31,9 @@ const SHELL_SHEBANG_RE = /^#!\s*\/(?:usr\/bin\/env\s+(?:-S\s+)?|bin\/|usr\/bin\/
 const USAGE = `Codex 主代理与子代理配置包管理工具（Node.js 零依赖）
 
 用法:
-  node scripts/codex-kit.mjs <command> <target-dir> [options]
-  node scripts/codex-kit.mjs <command> --target <target-dir> [options]
+  codex-kit <command> <target-dir> [options]
+  codex-kit <command> --target <target-dir> [options]
+  （未执行 npm link 时也可直接运行: node scripts/codex-kit.mjs ...）
 
 命令:
   install    将协作规则与 implementer 角色带入目标项目（不修改原 AGENTS.md）
@@ -53,12 +54,12 @@ const USAGE = `Codex 主代理与子代理配置包管理工具（Node.js 零依
   -h, --help              显示此帮助信息
 
 示例:
-  node scripts/codex-kit.mjs install "D:\\repos\\my-project"
-  node scripts/codex-kit.mjs install "D:\\repos\\my-project" --with-hooks
-  node scripts/codex-kit.mjs install "D:\\repos\\my-project" --with-local --with-hooks
-  node scripts/codex-kit.mjs status "D:\\repos\\my-project"
-  node scripts/codex-kit.mjs sync "D:\\repos\\my-project"
-  node scripts/codex-kit.mjs uninstall "D:\\repos\\my-project"
+  codex-kit install . --with-hooks
+  codex-kit install "D:\\repos\\my-project" --with-hooks
+  codex-kit install "D:\\repos\\my-project" --with-local --with-hooks
+  codex-kit status .
+  codex-kit sync .
+  codex-kit uninstall .
 `;
 
 function normalizeText(raw) {

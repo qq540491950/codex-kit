@@ -5,6 +5,7 @@
 ```text
 当前配置包/
 ├── README.md                          # 使用说明
+├── package.json                       # 注册全局命令 codex-kit（npm link）
 ├── scripts/codex-kit.mjs              # 管理脚本（install / sync / status / uninstall）
 └── templates/
     ├── AGENTS.md                      # 主/子代理协作规则模板
@@ -23,20 +24,28 @@ Codex 在同一目录按 `AGENTS.override.md` → `AGENTS.md` 顺序**只加载�
 ## 操作顺序
 
 1. 在 CC Switch 的 Codex 聚合页选定主代理供应商并设为默认；将子代理模型加入聚合，设置模型与推理强度（或默认），开启**“聚合模式下子 agent 用经典工具”**并按提示重启 Codex。
-2. 将配置带入目标仓库（推荐先加 `--dry-run` 预览）：
+2. （首次在本机注册全局命令）在本配置包根目录执行一次 `npm link`（如不再需要可用 `npm unlink -g codex-subagent-kit` 解除；不 link 也可直接运行 `node scripts/codex-kit.mjs ...`）：
+
+```bash
+npm link
+```
+
+3. 在任意目录（或直接进入目标仓库根目录用 `.`）将配置带入目标仓库（推荐先加 `--dry-run` 预览）：
 
 ```bash
 # 推荐：无侵入带入并挂载本地自动同步 Hook
-node scripts/codex-kit.mjs install "<目标仓库路径>" --with-hooks
+codex-kit install . --with-hooks
+# 或指定任意目录路径
+codex-kit install "<目标仓库路径>" --with-hooks
 
 # 可选：额外保留可单项目微调的 AGENTS.local.md
-node scripts/codex-kit.mjs install "<目标仓库路径>" --with-local --with-hooks
+codex-kit install . --with-local --with-hooks
 ```
 
    > 如需提交给团队共享，可手动将 `templates/AGENTS.md` 合并进目标仓库的 `AGENTS.md`，并复制 `templates/.codex/agents/implementer.toml`。
 
-3. 在 Codex Desktop / IDE 中打开目标仓库（或新开会话），确认主/子代理模型与 `implementer` 角色生效。
-4. 先发下方**验证提示词**确认上下文隔离，再使用**任务提示词**执行开发闭环。
+4. 在 Codex Desktop / IDE 中打开目标仓库（或新开会话），确认主/子代理模型与 `implementer` 角色生效。
+5. 先发下方**验证提示词**确认上下文隔离，再使用**任务提示词**执行开发闭环。
 
 ## 脚本用法
 
@@ -47,7 +56,7 @@ node scripts/codex-kit.mjs install "<目标仓库路径>" --with-local --with-ho
 | `status <目录>` | 检查安装/同步状态、文件体积（32 KiB 上限）、Git 忽略、Hook 与 tracked 状态 |
 | `uninstall <目录>` | 无痕删除受托管文件、空 `.codex` 目录、本地 Hook 标记块与 `.git/info/exclude` 块 |
 
-常用选项（完整列表见 `node scripts/codex-kit.mjs --help`）：
+常用选项（完整列表见 `codex-kit --help`）：
 
 - `--with-hooks`：挂载/刷新本地自动同步 Hook（检测到自定义 `core.hooksPath` 如 Husky/lefthook 时自动跳过；已有 `sh`/`bash` Hook 仅追加标记块，卸载时保留原逻辑；非 shell Hook 跳过）。
 - `--with-local` / `--update-local` / `--keep-local`：在目标项目保留可独立微调的 `AGENTS.local.md`，普通 `sync` 不覆盖定制，`uninstall` 默认保护已修改文件。

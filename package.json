@@ -1,0 +1,13 @@
+{
+  "name": "codex-subagent-kit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Codex 主代理与子代理协作配置包管理工具",
+  "bin": {
+    "codex-kit": "./scripts/codex-kit.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
