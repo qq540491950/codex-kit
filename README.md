@@ -51,7 +51,7 @@ codex-kit install . --with-local --with-hooks
 
 ## 让 Agent 自动拉取并配置（免手动敲命令，团队通用）
 
-团队成员只要能访问内网仓库（`http://192.168.1.100:3000/lirt/codex-kit.git`，无需配置 SSH 密钥），就不需要手动克隆、无需安装 Skill、也无需 `npm link`。直接复制 [`prompts/setup-subagent.md`](prompts/setup-subagent.md) 中的提示词，按需填写目标项目路径发给任意能执行终端命令的 Agent（Codex、Claude Code、Cursor 等），Agent 会自动完成全流程。
+团队成员只要能访问 GitHub 仓库（`https://github.com/qq540491950/codex-kit.git`，公开仓库免密拉取，无需配置 SSH 密钥），就不需要手动克隆、无需安装 Skill、也无需 `npm link`。直接复制 [`prompts/setup-subagent.md`](prompts/setup-subagent.md) 中的提示词，按需填写目标项目路径发给任意能执行终端命令的 Agent（Codex、Claude Code、Cursor 等），Agent 会自动完成全流程。
 
 1. 自动检查本机固定目录 `~/.codex/codex-kit-repo`（可用 `CODEX_SUBAGENT_KIT_DIR` 覆盖），不存在则克隆本仓库，已存在且工作区干净则执行 `git pull --ff-only` 保持最新。
 2. 通过 `node "<kitDir>/scripts/codex-kit.mjs"` 先做 `--dry-run` 预览，无冲突则直接执行安装或同步，不自动传 `--force`，不触碰原 `AGENTS.md` 与全局配置。

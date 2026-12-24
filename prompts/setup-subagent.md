@@ -1,6 +1,6 @@
 # 自动拉取配置包并配置子代理提示词（团队通用）
 
-无需安装全局 Skill，也无需配置 SSH 密钥或手动执行 `git clone`、`npm link`。团队成员只要具备本机 Node.js 18+、Git，且能访问内网仓库 `http://192.168.1.100:3000/lirt/codex-kit.git`，就可以直接复制下方提示词发给任意能执行终端命令的 Agent（如 Codex、Claude Code、Cursor）。
+无需安装全局 Skill，也无需配置 SSH 密钥或手动执行 `git clone`、`npm link`。任何成员只要具备本机 Node.js 18+、Git，且能访问 GitHub 仓库 `https://github.com/qq540491950/codex-kit.git`，就可以直接复制下方提示词发给任意能执行终端命令的 Agent（如 Codex、Claude Code、Cursor）。
 
 ## 使用方式
 
@@ -26,8 +26,8 @@
 
 2. 自动拉取或更新配置包（无需 npm link，无需配置 SSH）
    - 优先使用环境变量 CODEX_SUBAGENT_KIT_DIR；未设置时统一使用当前用户目录下的 .codex/codex-kit-repo（Windows 为 %USERPROFILE%\.codex\codex-kit-repo，macOS/Linux 为 ~/.codex/codex-kit-repo）。
-   - 远程仓库地址为 http://192.168.1.100:3000/lirt/codex-kit.git。
-   - 若该目录不存在，创建父目录并执行 git clone http://192.168.1.100:3000/lirt/codex-kit.git "<kitDir>"。
+   - 远程仓库地址为 https://github.com/qq540491950/codex-kit.git。
+   - 若该目录不存在，创建父目录并执行 git clone https://github.com/qq540491950/codex-kit.git "<kitDir>"。
    - 若该目录已存在，先检查 git -C "<kitDir>" status --porcelain。工作区干净时执行 git -C "<kitDir>" pull --ff-only 更新到最新提交；若有未提交修改，跳过 pull 并在结果中提醒，严禁执行 git reset --hard 或丢弃本地改动。
    - 若网络或拉取失败但本地已有可用的 scripts/codex-kit.mjs，明确报告更新失败原因后可继续使用现有本地版本；若本地不存在脚本，直接停止并报告网络或拉取错误。
 
