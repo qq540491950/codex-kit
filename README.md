@@ -6,6 +6,8 @@
 当前配置包/
 ├── README.md                          # 使用说明
 ├── package.json                       # 注册全局命令 codex-kit（npm link）
+├── prompts/
+│   └── setup-subagent.md              # 团队通用提示词（让 Agent 自动拉取/更新仓库并完成配置与验证）
 ├── scripts/codex-kit.mjs              # 管理脚本（install / sync / status / list / uninstall）
 └── templates/
     ├── AGENTS.md                      # 主/子代理协作规则模板
@@ -46,6 +48,24 @@ codex-kit install . --with-local --with-hooks
 
 4. 在 Codex Desktop / IDE 中打开目标仓库（或新开会话），确认主/子代理模型与 `implementer` 角色生效。
 5. 先发下方**验证提示词**确认上下文隔离，再使用**任务提示词**执行开发闭环。
+
+## 让 Agent 自动拉取并配置（免手动敲命令，团队通用）
+
+团队成员只要能访问内网仓库（`http://192.168.1.100:3000/lirt/codex-kit.git`，无需配置 SSH 密钥），就不需要手动克隆、无需安装 Skill、也无需 `npm link`。直接复制 [`prompts/setup-subagent.md`](prompts/setup-subagent.md) 中的提示词，按需填写目标项目路径发给任意能执行终端命令的 Agent（Codex、Claude Code、Cursor 等），Agent 会自动完成全流程。
+
+1. 自动检查本机固定目录 `~/.codex/codex-kit-repo`（可用 `CODEX_SUBAGENT_KIT_DIR` 覆盖），不存在则克隆本仓库，已存在且工作区干净则执行 `git pull --ff-only` 保持最新。
+2. 通过 `node "<kitDir>/scripts/codex-kit.mjs"` 先做 `--dry-run` 预览，无冲突则直接执行安装或同步，不自动传 `--force`，不触碰原 `AGENTS.md` 与全局配置。
+3. 自动运行 `status`、32 KiB 体积检查、`AGENTS.override.md` 与 `implementer.toml` 内容校验，以及 `git status --porcelain` 洁净度检查并汇报结果。
+
+常用 `执行动作` 示例（填在提示词第二行）。
+
+- `install --with-hooks` — 默认推荐，无侵入安装并挂载本地自动同步 Hook（Hook 指向固定的 `~/.codex/codex-kit-repo`，无需 `npm link`）
+- `install --with-local --with-hooks` — 额外生成可单项目微调的 `AGENTS.local.md`
+- `sync` / `sync --all` — 同步当前项目或本机清单中的全部已安装项目
+- `status` / `status --all` / `list` — 只读检查配置状态与本机清单
+- `uninstall` — 预览并无痕卸载后核对清理结果
+
+> 首次在目标项目安装或更新规则后，需在该项目重新打开或新开 Codex 会话，运行时才会加载最新的 `AGENTS.override.md` 与 `implementer` 角色。
 
 ## 脚本用法
 
