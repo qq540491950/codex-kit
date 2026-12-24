@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -33,16 +34,21 @@ const USAGE = `Codex 主代理与子代理配置包管理工具（Node.js 零依
 用法:
   codex-kit <command> <target-dir> [options]
   codex-kit <command> --target <target-dir> [options]
+  codex-kit <sync|status> --all [options]
+  codex-kit list [--prune] [--dry-run]
   （未执行 npm link 时也可直接运行: node scripts/codex-kit.mjs ...）
 
 命令:
-  install    将协作规则与 implementer 角色带入目标项目（不修改原 AGENTS.md）
-  sync       当原项目 AGENTS.md、AGENTS.local.md 或本模板更新后重新合成同步
-  status     只读检查目标项目的安装状态、同步状态、文件体积、Git 忽略与 Hook 状态
-  uninstall  无痕卸载本脚本托管的文件、本地 Hook 块与 .git/info/exclude 条目
+  install    将协作规则与 implementer 角色带入目标项目，并自动记录到本机项目清单
+  sync       重新合成同步单个目标项目，或加 --all 一键同步所有已记录项目
+  status     只读检查单个目标项目状态，或加 --all 批量检查所有已记录项目
+  list       列出本机已记录的所有托管项目及同步状态（加 --prune 清理失效条目）
+  uninstall  无痕卸载本脚本托管的文件、本地 Hook 块、.git/info/exclude 条目并移出清单
 
 选项:
   -t, --target <dir>      目标项目目录（也可直接作为位置参数传入）
+  -a, --all               [sync/status] 对本机清单中的所有已安装项目批量执行
+  --prune                 [list] 清理清单中目录已不存在或已卸载的失效记录
   --with-local            [install] 额外生成可单项目微调的 AGENTS.local.md，并以它作为规则源合成 AGENTS.override.md
   --with-hooks            [install/sync] 挂载本地 Git Hook（post-merge / post-checkout / post-rewrite），拉取或切分支后自动 sync
   --update-local          [sync] 在 local 模式下，用当前配置包模板覆盖刷新 AGENTS.local.md（会覆盖本地微调）
@@ -53,12 +59,16 @@ const USAGE = `Codex 主代理与子代理配置包管理工具（Node.js 零依
   --force                 允许覆盖非托管冲突文件（覆盖前自动备份）、强制写入/删除已被 Git 跟踪的文件，或删除已修改的 AGENTS.local.md
   -h, --help              显示此帮助信息
 
+环境变量:
+  CODEX_KIT_REGISTRY      自定义本机项目清单文件路径（默认: ~/.codex/codex-kit-projects.json）
+
 示例:
   codex-kit install . --with-hooks
-  codex-kit install "D:\\repos\\my-project" --with-hooks
-  codex-kit install "D:\\repos\\my-project" --with-local --with-hooks
-  codex-kit status .
-  codex-kit sync .
+  codex-kit list
+  codex-kit status --all
+  codex-kit sync --all
+  codex-kit sync --all --with-hooks
+  codex-kit list --prune
   codex-kit uninstall .
 `;
 
@@ -159,6 +169,88 @@ function canonicalPath(p) {
 function isSameOrInside(candidate, root) {
   const rel = path.relative(canonicalPath(root), canonicalPath(candidate));
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function getRegistryPath() {
+  if (process.env.CODEX_KIT_REGISTRY && process.env.CODEX_KIT_REGISTRY.trim()) {
+    return path.resolve(process.env.CODEX_KIT_REGISTRY.trim());
+  }
+  return path.join(os.homedir(), '.codex', 'codex-kit-projects.json');
+}
+
+function normalizeRegistryKey(p) {
+  const resolved = fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function loadRegistry() {
+  const registryPath = getRegistryPath();
+  if (!fs.existsSync(registryPath)) {
+    return { registryPath, data: { version: 1, projects: [] } };
+  }
+  const raw = readNormalizedFile(registryPath);
+  if (!raw || !raw.trim()) {
+    return { registryPath, data: { version: 1, projects: [] } };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`项目清单文件 JSON 格式无效 (${registryPath}): ${err.message}`);
+  }
+  const list = Array.isArray(parsed?.projects) ? parsed.projects : [];
+  const projects = list
+    .filter((item) => item && typeof item.path === 'string' && item.path.trim().length > 0)
+    .map((item) => ({
+      path: item.path,
+      addedAt: typeof item.addedAt === 'string' ? item.addedAt : null,
+      lastSyncedAt: typeof item.lastSyncedAt === 'string' ? item.lastSyncedAt : null,
+    }));
+  return { registryPath, data: { version: 1, projects } };
+}
+
+function saveRegistry(registryPath, data) {
+  writeUtf8NoBom(registryPath, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+function registerProject(targetDir, dryRun) {
+  const { registryPath, data } = loadRegistry();
+  const displayPath = fs.existsSync(targetDir) ? fs.realpathSync(targetDir) : path.resolve(targetDir);
+  const key = normalizeRegistryKey(displayPath);
+  const now = new Date().toISOString();
+
+  const existing = data.projects.find((item) => normalizeRegistryKey(item.path) === key);
+  if (existing) {
+    existing.path = displayPath;
+    existing.lastSyncedAt = now;
+    if (!existing.addedAt) existing.addedAt = now;
+    if (!dryRun) {
+      saveRegistry(registryPath, data);
+    }
+    return { status: 'updated', registryPath };
+  }
+
+  data.projects.push({
+    path: displayPath,
+    addedAt: now,
+    lastSyncedAt: now,
+  });
+  if (!dryRun) {
+    saveRegistry(registryPath, data);
+  }
+  return { status: 'added', registryPath };
+}
+
+function unregisterProject(targetDir, dryRun) {
+  const { registryPath, data } = loadRegistry();
+  const key = normalizeRegistryKey(targetDir);
+  const before = data.projects.length;
+  data.projects = data.projects.filter((item) => normalizeRegistryKey(item.path) !== key);
+  const removed = data.projects.length !== before;
+  if (removed && !dryRun) {
+    saveRegistry(registryPath, data);
+  }
+  return { removed, registryPath };
 }
 
 function runGit(cwd, args) {
@@ -632,6 +724,8 @@ function getTargetPaths(targetDir) {
 
 function parseArgs(argv) {
   const flags = {
+    all: false,
+    prune: false,
     withLocal: false,
     withHooks: false,
     updateLocal: false,
@@ -659,6 +753,13 @@ function parseArgs(argv) {
         }
         flags.target = argv[i + 1];
         i += 1;
+        break;
+      case '-a':
+      case '--all':
+        flags.all = true;
+        break;
+      case '--prune':
+        flags.prune = true;
         break;
       case '--with-local':
         flags.withLocal = true;
@@ -919,22 +1020,27 @@ function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
     );
   }
 
+  const regRes = registerProject(targetDir, flags.dryRun);
+  if (regRes.status === 'added' && !flags.quietIfUnchanged) {
+    actions.push(`${prefix}记录到本机项目清单: ${regRes.registryPath}`);
+  }
+
   // 静默模式（供 Git Hook 调用）：若无任何实际变更且无警告，保持零输出
   if (flags.quietIfUnchanged && !hasMaterialChange && warnings.length === 0) {
-    return;
+    return { hasMaterialChange: false, warningsCount: 0 };
   }
 
   if (flags.quietIfUnchanged) {
     if (hasMaterialChange) {
       console.log(
-        '[codex-kit] 检测到规则更新，已自动重新同步 AGENTS.override.md / implementer.toml（请在 Codex 中新开会话以加载最新指引）。',
+        `[codex-kit] ${flags._batch ? `[${targetDir}] ` : ''}检测到规则更新，已自动重新同步 AGENTS.override.md / implementer.toml（请在 Codex 中新开会话以加载最新指引）。`,
       );
     }
     printSizeNotice(nextOverride, true);
     for (const w of warnings) {
       console.warn(`[codex-kit 警告] ${w}`);
     }
-    return;
+    return { hasMaterialChange, warningsCount: warnings.length };
   }
 
   console.log(`目标项目: ${targetDir}`);
@@ -956,11 +1062,13 @@ function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
     console.warn(`[警告] ${w}`);
   }
 
-  if (!flags.dryRun) {
+  if (!flags.dryRun && !flags._batch) {
     console.log(
       '\n[下一步] 请在 Codex Desktop / IDE 中重新打开或新开会话，使 AGENTS.override.md 与 implementer 角色生效。',
     );
   }
+
+  return { hasMaterialChange, warningsCount: warnings.length };
 }
 
 function cmdInstall(targetDir, flags) {
@@ -994,7 +1102,7 @@ function cmdSync(targetDir, flags) {
       ? 'local'
       : 'template';
 
-  applyWritePlan({ targetDir, mode, templates, flags, isSync: true });
+  return applyWritePlan({ targetDir, mode, templates, flags, isSync: true });
 }
 
 function cmdStatus(targetDir) {
@@ -1151,6 +1259,9 @@ function cmdStatus(targetDir) {
   if (needsSync) {
     console.log('\n[建议] 检测到内容变化，请运行 sync 命令重新同步。');
   }
+
+  const healthy = overrideInfo.managed && implInfo.managed;
+  return { healthy, needsSync };
 }
 
 function cmdUninstall(targetDir, flags) {
@@ -1252,6 +1363,11 @@ function cmdUninstall(targetDir, flags) {
     }
   }
 
+  const unregRes = unregisterProject(targetDir, flags.dryRun);
+  if (unregRes.removed) {
+    actions.push(`${prefix}从本机项目清单移除记录: ${unregRes.registryPath}`);
+  }
+
   console.log(`目标项目: ${targetDir}`);
   if (actions.length === 0) {
     console.log('[完成] 目标项目没有本脚本托管的残留文件、Hook 或忽略配置。');
@@ -1262,6 +1378,193 @@ function cmdUninstall(targetDir, flags) {
   }
 }
 
+function inspectProjectQuick(targetDir, templates) {
+  if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+    return { state: 'missing', label: '目录不存在', pruneable: true };
+  }
+
+  const paths = getTargetPaths(targetDir);
+  const gitCtx = inspectGitContext(targetDir);
+  const baseRaw = readNormalizedFile(paths.baseAgents);
+  const overrideRaw = readNormalizedFile(paths.overrideAgents);
+  const localRaw = readNormalizedFile(paths.localAgents);
+  const implRaw = readNormalizedFile(paths.implementerToml);
+
+  const overrideInfo = parseManagedOverride(overrideRaw);
+  const localInfo = parseManagedLocal(localRaw);
+  const implInfo = parseManagedToml(implRaw);
+
+  if (!overrideInfo.managed && !implInfo.managed) {
+    return { state: 'uninstalled', label: '未安装', pruneable: true };
+  }
+
+  const mode = overrideInfo.meta?.mode || (localInfo.managed ? 'local' : 'template');
+  const currentBaseHash = baseRaw && baseRaw.trim().length > 0 ? sha256(baseRaw.trim()) : 'none';
+  const currentTemplateAgentsHash = sha256(templates.agents.trim());
+  const currentTemplateImplHash = sha256(templates.implementer.trim());
+
+  let needsSync = false;
+  if (!overrideInfo.managed || !implInfo.managed) {
+    needsSync = true;
+  } else {
+    if (overrideInfo.meta?.base_sha256 !== currentBaseHash) needsSync = true;
+    if (implInfo.meta?.template_sha256 !== currentTemplateImplHash) needsSync = true;
+    if (mode === 'local') {
+      if (!localInfo.exists || overrideInfo.meta?.rule_sha256 !== sha256(localInfo.body)) {
+        needsSync = true;
+      }
+    } else if (overrideInfo.meta?.rule_sha256 !== currentTemplateAgentsHash) {
+      needsSync = true;
+    }
+  }
+
+  let hookLabel = '非 Git';
+  if (gitCtx.isGitRepo) {
+    const hs = inspectHooksStatus(gitCtx, targetDir);
+    if (!hs.supported) {
+      hookLabel = '自定义hooksPath';
+    } else if (hs.installed.length === 0) {
+      hookLabel = '未挂载';
+    } else if (hs.missing.length > 0 || hs.outdated.length > 0) {
+      hookLabel = 'Hook待更新';
+    } else {
+      hookLabel = 'Hook最新';
+    }
+  }
+
+  const state = !overrideInfo.managed || !implInfo.managed
+    ? 'partial'
+    : needsSync
+      ? 'outdated'
+      : 'up_to_date';
+  const label = state === 'partial' ? '部分安装' : needsSync ? '需同步' : '最新';
+  return { state, label, mode, hookLabel, pruneable: false };
+}
+
+function cmdList(flags) {
+  const templates = loadTemplates();
+  const { registryPath, data } = loadRegistry();
+  const prefix = flags.dryRun ? '[预览] ' : '';
+
+  console.log(`项目清单: ${registryPath}`);
+  if (data.projects.length === 0) {
+    console.log('（当前没有已记录的项目；运行 install 或 sync 后会自动记录）');
+    return;
+  }
+
+  const kept = [];
+  const pruned = [];
+
+  for (let i = 0; i < data.projects.length; i += 1) {
+    const item = data.projects[i];
+    const info = inspectProjectQuick(item.path, templates);
+    if (flags.prune && info.pruneable) {
+      pruned.push({ item, info });
+    } else {
+      kept.push(item);
+    }
+    const extra = info.pruneable ? '' : ` | mode=${info.mode} | ${info.hookLabel}`;
+    console.log(`${i + 1}. [${info.label}] ${item.path}${extra}`);
+  }
+
+  if (flags.prune) {
+    if (pruned.length === 0) {
+      console.log('\n[清理] 未发现需要清理的失效条目。');
+    } else {
+      if (!flags.dryRun) {
+        saveRegistry(registryPath, { version: 1, projects: kept });
+      }
+      console.log(`\n${prefix}[清理] 已移除 ${pruned.length} 条失效记录:`);
+      for (const p of pruned) {
+        console.log(`  - ${p.item.path} (${p.info.label})`);
+      }
+    }
+  }
+}
+
+function cmdSyncAll(flags) {
+  const { registryPath, data } = loadRegistry();
+  if (data.projects.length === 0) {
+    console.log(`项目清单 (${registryPath}) 为空，没有需要同步的项目。`);
+    return;
+  }
+
+  let updatedCount = 0;
+  let unchangedCount = 0;
+  let failedCount = 0;
+
+  console.log(`批量同步已记录的 ${data.projects.length} 个项目（清单: ${registryPath}）`);
+
+  for (let i = 0; i < data.projects.length; i += 1) {
+    const targetPath = data.projects[i].path;
+    console.log(`\n[${i + 1}/${data.projects.length}] ${targetPath}`);
+    try {
+      const targetDir = validateTargetDir(targetPath);
+      const res = cmdSync(targetDir, { ...flags, _batch: true });
+      if (res?.hasMaterialChange) {
+        updatedCount += 1;
+      } else {
+        unchangedCount += 1;
+      }
+    } catch (err) {
+      failedCount += 1;
+      console.error(`[跳过/失败] ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  console.log(
+    `\n[汇总] 共 ${data.projects.length} 个项目：已更新 ${updatedCount}，已是最新 ${unchangedCount}，失败/跳过 ${failedCount}。`,
+  );
+  if (updatedCount > 0 && !flags.dryRun) {
+    console.log('[下一步] 已更新的项目请在 Codex Desktop / IDE 中重新打开或新开会话生效。');
+  }
+  if (failedCount > 0) {
+    console.log('[提示] 若有已删除或已卸载的项目，可运行 codex-kit list --prune 清理失效记录。');
+    process.exitCode = 1;
+  }
+}
+
+function cmdStatusAll() {
+  const { registryPath, data } = loadRegistry();
+  if (data.projects.length === 0) {
+    console.log(`项目清单 (${registryPath}) 为空，没有已记录的项目。`);
+    return;
+  }
+
+  let upToDateCount = 0;
+  let needsSyncCount = 0;
+  let issueCount = 0;
+
+  console.log(`批量检查已记录的 ${data.projects.length} 个项目（清单: ${registryPath}）`);
+
+  for (let i = 0; i < data.projects.length; i += 1) {
+    const targetPath = data.projects[i].path;
+    console.log(`\n[${i + 1}/${data.projects.length}] ----------------------------------------`);
+    try {
+      const targetDir = validateTargetDir(targetPath);
+      const res = cmdStatus(targetDir);
+      if (!res.healthy) {
+        issueCount += 1;
+      } else if (res.needsSync) {
+        needsSyncCount += 1;
+      } else {
+        upToDateCount += 1;
+      }
+    } catch (err) {
+      issueCount += 1;
+      console.error(`目标项目: ${targetPath}`);
+      console.error(`[异常] ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  console.log(
+    `\n[汇总] 共 ${data.projects.length} 个项目：已是最新 ${upToDateCount}，需要同步 ${needsSyncCount}，异常/未安装 ${issueCount}。`,
+  );
+  if (needsSyncCount > 0) {
+    console.log('[建议] 运行 codex-kit sync --all 可一键同步全部项目。');
+  }
+}
+
 function main() {
   const { command, target, flags } = parseArgs(process.argv.slice(2));
   if (flags.help || !command || command === 'help') {
@@ -1269,9 +1572,32 @@ function main() {
     return;
   }
 
-  const validCommands = new Set(['install', 'sync', 'status', 'uninstall']);
+  const validCommands = new Set(['install', 'sync', 'status', 'uninstall', 'list']);
   if (!validCommands.has(command)) {
     throw new Error(`未知命令: ${command}\n使用 --help 查看支持的命令。`);
+  }
+
+  if (command === 'list') {
+    if (target) {
+      throw new Error('list 命令不接受目标目录参数。');
+    }
+    cmdList(flags);
+    return;
+  }
+
+  if (flags.all) {
+    if (target) {
+      throw new Error('不能同时传入目标目录和 --all 参数。');
+    }
+    if (command === 'sync') {
+      cmdSyncAll(flags);
+      return;
+    }
+    if (command === 'status') {
+      cmdStatusAll();
+      return;
+    }
+    throw new Error(`--all 仅支持 sync 和 status 命令，不支持 ${command}。`);
   }
 
   const targetDir = validateTargetDir(target);

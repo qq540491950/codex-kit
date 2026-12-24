@@ -6,7 +6,7 @@
 当前配置包/
 ├── README.md                          # 使用说明
 ├── package.json                       # 注册全局命令 codex-kit（npm link）
-├── scripts/codex-kit.mjs              # 管理脚本（install / sync / status / uninstall）
+├── scripts/codex-kit.mjs              # 管理脚本（install / sync / status / list / uninstall）
 └── templates/
     ├── AGENTS.md                      # 主/子代理协作规则模板
     └── .codex/agents/implementer.toml # 执行子代理角色模板
@@ -51,13 +51,15 @@ codex-kit install . --with-local --with-hooks
 
 | 命令 | 作用 |
 | :--- | :--- |
-| `install <目录>` | 合成 `AGENTS.override.md`、写入 `implementer.toml` 并配置 `.git/info/exclude` |
-| `sync <目录>` | 原 `AGENTS.md`、`AGENTS.local.md` 或本模板更新后重新同步（加 `--with-hooks` 可补装/刷新 Hook） |
-| `status <目录>` | 检查安装/同步状态、文件体积（32 KiB 上限）、Git 忽略、Hook 与 tracked 状态 |
-| `uninstall <目录>` | 无痕删除受托管文件、空 `.codex` 目录、本地 Hook 标记块与 `.git/info/exclude` 块 |
+| `install <目录>` | 合成 `AGENTS.override.md`、写入 `implementer.toml`、配置 `.git/info/exclude` 并记录到本机清单 |
+| `sync <目录 \| --all>` | 同步单个项目，或加 `--all` 一键批量同步本机清单中所有已安装项目（加 `--with-hooks` 可补装/刷新 Hook） |
+| `status <目录 \| --all>` | 检查单个项目或全部已记录项目的同步状态、文件体积（32 KiB 上限）、Git 忽略、Hook 与 tracked 状态 |
+| `list [--prune]` | 列出本机清单中的所有已安装项目及状态；加 `--prune` 自动清理已删除或已卸载的失效条目 |
+| `uninstall <目录>` | 无痕删除受托管文件、空 `.codex` 目录、本地 Hook 标记块、`.git/info/exclude` 块并移出清单 |
 
 常用选项（完整列表见 `codex-kit --help`）：
 
+- `--all` / `--prune`：本机项目清单默认保存在 `~/.codex/codex-kit-projects.json`（可通过环境变量 `CODEX_KIT_REGISTRY` 覆盖），`install`/`sync` 自动登记、`uninstall` 自动移除；改完模板后运行 `codex-kit sync --all` 即可一键更新全部项目。
 - `--with-hooks`：挂载/刷新本地自动同步 Hook（检测到自定义 `core.hooksPath` 如 Husky/lefthook 时自动跳过；已有 `sh`/`bash` Hook 仅追加标记块，卸载时保留原逻辑；非 shell Hook 跳过）。
 - `--with-local` / `--update-local` / `--keep-local`：在目标项目保留可独立微调的 `AGENTS.local.md`，普通 `sync` 不覆盖定制，`uninstall` 默认保护已修改文件。
 - `--dry-run`：仅预览不落盘；`--no-exclude`：跳过写入 `.git/info/exclude`。
