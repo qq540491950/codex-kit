@@ -65,7 +65,7 @@ codex-kit install . --with-local --with-hooks
 - `status` / `status --all` / `list` — 只读检查配置状态与本机清单
 - `uninstall` — 预览并无痕卸载后核对清理结果
 
-> 首次在目标项目安装或更新规则后，需在该项目重新打开或新开 Codex 会话，运行时才会加载最新的 `AGENTS.override.md` 与 `implementer` 角色。
+> 目标目录不是 Git 仓库时同样可以正常安装（会自动跳过 `.git/info/exclude` 与 Hook，本机仍需安装 Git 用于拉取配置包）。首次在目标项目安装或更新规则后，需在该项目重新打开或新开 Codex 会话，运行时才会加载最新的 `AGENTS.override.md` 与 `implementer` 角色。
 
 ## 脚本用法
 
@@ -86,6 +86,8 @@ codex-kit install . --with-local --with-hooks
 - `--force`：覆盖非托管冲突文件（自动先生成 `.bak.<时间戳>` 备份），或强制写入/删除已被 Git 跟踪的文件。
 
 > **安全保护**：若目标文件已被该仓库 Git 跟踪（tracked），默认拒绝写入/删除以防污染 `git diff`；合并后超过 Codex 默认 32 KiB 上限会发出告警。个人也可在全局忽略文件（`git config --global core.excludesFile`）中加入 `AGENTS.override.md` 与 `AGENTS.local.md` 作为兜底。
+
+> **非 Git 目录支持** — 目标目录不是 Git 仓库时，`install`、`sync`、`status`、`uninstall` 均可正常执行。脚本会自动跳过 `.git/info/exclude`、本地 Hook 挂载与已跟踪文件检查，照常生成 `AGENTS.override.md` 与 `.codex/agents/implementer.toml`。后续若在该目录执行了 `git init`，请补跑一次 `sync --with-hooks`（或用提示词将 `执行动作` 设为 `sync --with-hooks`），以自动补齐本地忽略块和 Hook，避免托管文件出现在 `git status` 未跟踪列表中。
 
 ## 协作原则速览
 
