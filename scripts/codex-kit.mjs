@@ -10,15 +10,10 @@ const __filename = fs.realpathSync(fileURLToPath(import.meta.url));
 const __dirname = path.dirname(__filename);
 const KIT_ROOT = path.resolve(__dirname, '..');
 const TEMPLATE_AGENTS_PATH = path.join(KIT_ROOT, 'templates', 'AGENTS.md');
-const TEMPLATE_IMPLEMENTER_PATH = path.join(
-  KIT_ROOT,
-  'templates',
-  '.codex',
-  'agents',
-  'implementer.toml',
-);
+const TEMPLATE_ROLES_DIR = path.join(KIT_ROOT, 'templates', '.codex', 'agents');
 
-const KIT_VERSION = '1';
+const KIT_VERSION = '2';
+const DEFAULT_ROLES = ['researcher', 'implementer', 'tester'];
 const MANAGED_TAG = 'codex-subagent-kit:managed';
 const MANAGED_LOCAL_TAG = 'codex-subagent-kit:managed-local';
 const DEFAULT_MAX_BYTES = 32768;
@@ -36,39 +31,46 @@ const USAGE = `Codex 主代理与子代理配置包管理工具（Node.js 零依
   codex-kit <command> --target <target-dir> [options]
   codex-kit <sync|status> --all [options]
   codex-kit list [--prune] [--dry-run]
+  codex-kit agents <install|sync|status|uninstall> [options]
   （未执行 npm link 时也可直接运行: node scripts/codex-kit.mjs ...）
 
 命令:
-  install    将协作规则与 implementer 角色带入目标项目，并自动记录到本机项目清单
-  sync       重新合成同步单个目标项目，或加 --all 一键同步所有已记录项目
-  status     只读检查单个目标项目状态，或加 --all 批量检查所有已记录项目
-  list       列出本机已记录的所有托管项目及同步状态（加 --prune 清理失效条目）
-  uninstall  无痕卸载本脚本托管的文件、本地 Hook 块、.git/info/exclude 条目并移出清单
+  install    将协作规则带入目标项目，并默认将 3 个角色（researcher/implementer/tester）装到全局 ~/.codex/agents/
+  sync       重新合成同步单个目标项目，或加 --all 一键同步所有已记录项目（并同步托管角色）
+  status     只读检查单个项目或全部已记录项目的规则与角色状态
+  list       列出全局角色状态与本机已记录的所有托管项目（加 --prune 清理失效条目）
+  uninstall  无痕卸载目标项目的托管规则、项目级托管角色、本地 Hook 与 .git/info/exclude 块（不删除全局角色）
+  agents     单独管理用户全局角色目录（~/.codex/agents/）的 install / sync / status / uninstall
 
 选项:
-  -t, --target <dir>      目标项目目录（也可直接作为位置参数传入）
-  -a, --all               [sync/status] 对本机清单中的所有已安装项目批量执行
-  --prune                 [list] 清理清单中目录已不存在或已卸载的失效记录
-  --with-local            [install] 额外生成可单项目微调的 AGENTS.local.md，并以它作为规则源合成 AGENTS.override.md
-  --with-hooks            [install/sync] 挂载本地 Git Hook（post-merge / post-checkout / post-rewrite），拉取或切分支后自动 sync
-  --update-local          [sync] 在 local 模式下，用当前配置包模板覆盖刷新 AGENTS.local.md（会覆盖本地微调）
-  --keep-local            [uninstall] 卸载时保留 AGENTS.local.md（及其 exclude 条目）
-  --no-exclude            跳过写入 .git/info/exclude
-  --quiet-if-unchanged    [sync] 无任何变更时静默退出（供 Git Hook 内部调用）
-  --dry-run               仅预览将执行的操作，不写入或删除任何文件
-  --force                 允许覆盖非托管冲突文件（覆盖前自动备份）、强制写入/删除已被 Git 跟踪的文件，或删除已修改的 AGENTS.local.md
-  -h, --help              显示此帮助信息
+  -t, --target <dir>              目标项目目录（也可直接作为位置参数传入）
+  -a, --all                       [sync/status] 对本机清单中的所有已安装项目批量执行
+  --agents-scope <global|project> [install/sync] 角色安装作用域，默认 global（~/.codex/agents/）；project 为写入目标项目 .codex/agents/
+  --roles <list>                  指定要安装的角色子集，逗号分隔（默认: researcher,implementer,tester）
+  --prune                         [list] 清理清单中目录已不存在或已卸载的失效记录
+  --with-local                    [install] 额外生成可单项目微调的 AGENTS.local.md，并以它作为规则源合成 AGENTS.override.md
+  --with-hooks                    [install/sync] 挂载本地 Git Hook（post-merge / post-checkout / post-rewrite），拉取或切分支后自动 sync
+  --update-local                  [sync] 在 local 模式下，用当前配置包模板覆盖刷新 AGENTS.local.md（会覆盖本地微调）
+  --keep-local                    [uninstall] 卸载时保留 AGENTS.local.md（及其 exclude 条目）
+  --no-exclude                    跳过写入 .git/info/exclude
+  --quiet-if-unchanged            [sync] 无任何变更时静默退出（供 Git Hook 内部调用）
+  --dry-run                       仅预览将执行的操作，不写入或删除任何文件
+  --force                         允许覆盖非托管冲突文件（覆盖前自动备份）、强制写入/删除已被 Git 跟踪的文件，或删除已修改的 AGENTS.local.md
+  -h, --help                      显示此帮助信息
 
 环境变量:
-  CODEX_KIT_REGISTRY      自定义本机项目清单文件路径（默认: ~/.codex/codex-kit-projects.json）
+  CODEX_HOME                      自定义 Codex 全局目录（默认: ~/.codex，全局角色在 $CODEX_HOME/agents/）
+  CODEX_KIT_REGISTRY              自定义本机项目清单文件路径（默认: $CODEX_HOME/codex-kit-projects.json）
 
 示例:
   codex-kit install . --with-hooks
+  codex-kit install . --agents-scope project --with-hooks
+  codex-kit agents status
+  codex-kit agents install
+  codex-kit agents uninstall
   codex-kit list
   codex-kit status --all
   codex-kit sync --all
-  codex-kit sync --all --with-hooks
-  codex-kit list --prune
   codex-kit uninstall .
 `;
 
@@ -171,11 +173,22 @@ function isSameOrInside(candidate, root) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+function getCodexHome() {
+  if (process.env.CODEX_HOME && process.env.CODEX_HOME.trim()) {
+    return path.resolve(process.env.CODEX_HOME.trim());
+  }
+  return path.join(os.homedir(), '.codex');
+}
+
+function getGlobalAgentsDir() {
+  return path.join(getCodexHome(), 'agents');
+}
+
 function getRegistryPath() {
   if (process.env.CODEX_KIT_REGISTRY && process.env.CODEX_KIT_REGISTRY.trim()) {
     return path.resolve(process.env.CODEX_KIT_REGISTRY.trim());
   }
-  return path.join(os.homedir(), '.codex', 'codex-kit-projects.json');
+  return path.join(getCodexHome(), 'codex-kit-projects.json');
 }
 
 function normalizeRegistryKey(p) {
@@ -186,11 +199,11 @@ function normalizeRegistryKey(p) {
 function loadRegistry() {
   const registryPath = getRegistryPath();
   if (!fs.existsSync(registryPath)) {
-    return { registryPath, data: { version: 1, projects: [] } };
+    return { registryPath, data: { version: 2, projects: [] } };
   }
   const raw = readNormalizedFile(registryPath);
   if (!raw || !raw.trim()) {
-    return { registryPath, data: { version: 1, projects: [] } };
+    return { registryPath, data: { version: 2, projects: [] } };
   }
   let parsed;
   try {
@@ -203,17 +216,24 @@ function loadRegistry() {
     .filter((item) => item && typeof item.path === 'string' && item.path.trim().length > 0)
     .map((item) => ({
       path: item.path,
+      agentsScope:
+        item.agentsScope === 'global' || item.agentsScope === 'project'
+          ? item.agentsScope
+          : null,
       addedAt: typeof item.addedAt === 'string' ? item.addedAt : null,
       lastSyncedAt: typeof item.lastSyncedAt === 'string' ? item.lastSyncedAt : null,
     }));
-  return { registryPath, data: { version: 1, projects } };
+  return { registryPath, data: { version: 2, projects } };
 }
 
 function saveRegistry(registryPath, data) {
-  writeUtf8NoBom(registryPath, `${JSON.stringify(data, null, 2)}\n`);
+  writeUtf8NoBom(
+    registryPath,
+    `${JSON.stringify({ version: 2, projects: data.projects }, null, 2)}\n`,
+  );
 }
 
-function registerProject(targetDir, dryRun) {
+function registerProject(targetDir, agentsScope, dryRun) {
   const { registryPath, data } = loadRegistry();
   const displayPath = fs.existsSync(targetDir) ? fs.realpathSync(targetDir) : path.resolve(targetDir);
   const key = normalizeRegistryKey(displayPath);
@@ -222,6 +242,7 @@ function registerProject(targetDir, dryRun) {
   const existing = data.projects.find((item) => normalizeRegistryKey(item.path) === key);
   if (existing) {
     existing.path = displayPath;
+    existing.agentsScope = agentsScope;
     existing.lastSyncedAt = now;
     if (!existing.addedAt) existing.addedAt = now;
     if (!dryRun) {
@@ -232,6 +253,7 @@ function registerProject(targetDir, dryRun) {
 
   data.projects.push({
     path: displayPath,
+    agentsScope,
     addedAt: now,
     lastSyncedAt: now,
   });
@@ -652,7 +674,15 @@ function buildLocalFile(templateAgentsText) {
   ].join('\n');
 }
 
-function buildOverrideFile({ mode, baseContent, ruleContent, ruleSourceLabel, templateAgentsHash }) {
+function buildOverrideFile({
+  mode,
+  agentsScope,
+  roles,
+  baseContent,
+  ruleContent,
+  ruleSourceLabel,
+  templateAgentsHash,
+}) {
   const trimmedBase = baseContent ? baseContent.trim() : '';
   const trimmedRule = ruleContent.trim();
   const hasBase = trimmedBase.length > 0;
@@ -662,6 +692,8 @@ function buildOverrideFile({ mode, baseContent, ruleContent, ruleSourceLabel, te
   const metaParts = [
     `version=${KIT_VERSION}`,
     `mode=${mode}`,
+    `agents_scope=${agentsScope}`,
+    `roles=${roles.join(',')}`,
     `base_sha256=${baseHash}`,
     `rule_sha256=${ruleHash}`,
   ];
@@ -693,22 +725,55 @@ function buildOverrideFile({ mode, baseContent, ruleContent, ruleSourceLabel, te
   return `${sections.join('\n\n')}\n`;
 }
 
-function buildImplementerFile(templateTomlText) {
+function buildRoleFile(roleName, templateTomlText) {
   const body = templateTomlText.trim();
   const templateHash = sha256(body);
-  return `# ${MANAGED_TAG} version=${KIT_VERSION} template_sha256=${templateHash}\n\n${body}\n`;
+  return `# ${MANAGED_TAG} version=${KIT_VERSION} role=${roleName} template_sha256=${templateHash}\n\n${body}\n`;
 }
 
 function loadTemplates() {
   const agents = readNormalizedFile(TEMPLATE_AGENTS_PATH);
-  const implementer = readNormalizedFile(TEMPLATE_IMPLEMENTER_PATH);
   if (agents === null) {
     throw new Error(`找不到模板文件: ${TEMPLATE_AGENTS_PATH}`);
   }
-  if (implementer === null) {
-    throw new Error(`找不到模板文件: ${TEMPLATE_IMPLEMENTER_PATH}`);
+  const roles = {};
+  for (const roleName of DEFAULT_ROLES) {
+    const rolePath = path.join(TEMPLATE_ROLES_DIR, `${roleName}.toml`);
+    const content = readNormalizedFile(rolePath);
+    if (content === null) {
+      throw new Error(`找不到角色模板文件: ${rolePath}`);
+    }
+    roles[roleName] = content;
   }
-  return { agents, implementer };
+  return { agents, roles };
+}
+
+function parseRolesList(rawRoles) {
+  if (!rawRoles) return [...DEFAULT_ROLES];
+  const parts = String(rawRoles)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) {
+    throw new Error('--roles 不能为空，可选值: ' + DEFAULT_ROLES.join(', '));
+  }
+  const unknown = parts.filter((r) => !DEFAULT_ROLES.includes(r));
+  if (unknown.length > 0) {
+    throw new Error(
+      `未知角色: ${unknown.join(', ')}。支持的角色: ${DEFAULT_ROLES.join(', ')}`,
+    );
+  }
+  const selectedSet = new Set(parts);
+  return DEFAULT_ROLES.filter((r) => selectedSet.has(r));
+}
+
+function parseMetaRoles(meta) {
+  if (!meta?.roles) return [...DEFAULT_ROLES];
+  try {
+    return parseRolesList(meta.roles);
+  } catch {
+    return [...DEFAULT_ROLES];
+  }
 }
 
 function getTargetPaths(targetDir) {
@@ -716,10 +781,158 @@ function getTargetPaths(targetDir) {
     baseAgents: path.join(targetDir, 'AGENTS.md'),
     overrideAgents: path.join(targetDir, 'AGENTS.override.md'),
     localAgents: path.join(targetDir, 'AGENTS.local.md'),
-    implementerToml: path.join(targetDir, '.codex', 'agents', 'implementer.toml'),
     agentsDir: path.join(targetDir, '.codex', 'agents'),
     codexDir: path.join(targetDir, '.codex'),
   };
+}
+
+function scanManagedRoleFiles(dirPath) {
+  if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+    return { managed: [], unmanaged: [] };
+  }
+  const managed = [];
+  const unmanaged = [];
+  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.toml')) continue;
+    const fullPath = path.join(dirPath, entry.name);
+    const raw = readNormalizedFile(fullPath);
+    const info = parseManagedToml(raw);
+    const roleName = entry.name.slice(0, -'.toml'.length);
+    if (info.managed) {
+      managed.push({ fileName: entry.name, roleName, fullPath, raw, info });
+    } else {
+      unmanaged.push({ fileName: entry.name, roleName, fullPath, raw, info });
+    }
+  }
+  return { managed, unmanaged };
+}
+
+function inspectRolesInDir(dirPath, expectedRoles, templates) {
+  const details = [];
+  let allManaged = true;
+  let anyManaged = false;
+  let anyExists = false;
+  let needsSync = false;
+
+  for (const roleName of expectedRoles) {
+    const fileName = `${roleName}.toml`;
+    const fullPath = path.join(dirPath, fileName);
+    const raw = readNormalizedFile(fullPath);
+    const info = parseManagedToml(raw);
+    const expectedHash = sha256(templates.roles[roleName].trim());
+
+    if (info.exists) anyExists = true;
+    if (info.managed) {
+      anyManaged = true;
+      const upToDate = info.meta?.template_sha256 === expectedHash;
+      if (!upToDate) needsSync = true;
+      details.push({
+        roleName,
+        fileName,
+        fullPath,
+        state: upToDate ? 'up_to_date' : 'outdated',
+        managed: true,
+        exists: true,
+        currentHash: info.meta?.template_sha256 || null,
+        expectedHash,
+      });
+    } else {
+      allManaged = false;
+      needsSync = true;
+      details.push({
+        roleName,
+        fileName,
+        fullPath,
+        state: info.exists ? 'unmanaged' : 'missing',
+        managed: false,
+        exists: info.exists,
+        currentHash: null,
+        expectedHash,
+      });
+    }
+  }
+
+  const scan = scanManagedRoleFiles(dirPath);
+  const extraManaged = scan.managed.filter((item) => !expectedRoles.includes(item.roleName));
+  const extraUnmanaged = scan.unmanaged.filter((item) => !expectedRoles.includes(item.roleName));
+
+  return {
+    dirPath,
+    details,
+    allManaged,
+    anyManaged,
+    anyExists,
+    needsSync,
+    extraManaged,
+    extraUnmanaged,
+  };
+}
+
+function syncRolesToDir({
+  dirPath,
+  displayPrefix,
+  roles,
+  templates,
+  flags,
+  pruneExtraManaged = false,
+}) {
+  const prefix = flags.dryRun ? '[预览] ' : '';
+  const actions = [];
+  const warnings = [];
+  let hasMaterialChange = false;
+
+  const conflicts = [];
+  for (const roleName of roles) {
+    const filePath = path.join(dirPath, `${roleName}.toml`);
+    const info = parseManagedToml(readNormalizedFile(filePath));
+    if (info.exists && !info.managed) {
+      conflicts.push(`${displayPrefix}${roleName}.toml`);
+    }
+  }
+  if (conflicts.length > 0 && !flags.force) {
+    throw new Error(
+      `检测到以下角色文件非本脚本托管，为避免误覆盖已中止: ${conflicts.join(', ')}\n` +
+        '如确认覆盖，请追加 --force（脚本会先生成 .bak.<时间戳> 备份）。',
+    );
+  }
+
+  for (const roleName of roles) {
+    const fileName = `${roleName}.toml`;
+    const filePath = path.join(dirPath, fileName);
+    const raw = readNormalizedFile(filePath);
+    const info = parseManagedToml(raw);
+    const nextContent = buildRoleFile(roleName, templates.roles[roleName]);
+
+    if (info.exists && !info.managed && flags.force) {
+      const bak = backupFile(filePath, flags.dryRun);
+      actions.push(`${prefix}备份非托管 ${displayPrefix}${fileName} -> ${path.basename(bak)}`);
+      hasMaterialChange = true;
+    }
+
+    if (raw !== nextContent) {
+      if (!flags.dryRun) {
+        writeUtf8NoBom(filePath, nextContent);
+      }
+      actions.push(`${prefix}${info.exists ? '更新' : '写入'} ${displayPrefix}${fileName}`);
+      hasMaterialChange = true;
+    }
+  }
+
+  if (pruneExtraManaged) {
+    const scan = scanManagedRoleFiles(dirPath);
+    for (const item of scan.managed) {
+      if (!roles.includes(item.roleName)) {
+        if (!flags.dryRun) {
+          fs.unlinkSync(item.fullPath);
+        }
+        actions.push(`${prefix}清理未选中的受托管角色 ${displayPrefix}${item.fileName}`);
+        hasMaterialChange = true;
+      }
+    }
+  }
+
+  return { actions, warnings, hasMaterialChange };
 }
 
 function parseArgs(argv) {
@@ -736,6 +949,8 @@ function parseArgs(argv) {
     force: false,
     help: false,
     target: null,
+    agentsScope: null,
+    roles: null,
   };
   const positional = [];
 
@@ -752,6 +967,26 @@ function parseArgs(argv) {
           throw new Error(`参数 ${arg} 缺少目录值`);
         }
         flags.target = argv[i + 1];
+        i += 1;
+        break;
+      case '--agents-scope':
+        if (i + 1 >= argv.length) {
+          throw new Error('参数 --agents-scope 缺少值（可选: global / project）');
+        }
+        {
+          const val = argv[i + 1].trim();
+          if (val !== 'global' && val !== 'project') {
+            throw new Error(`无效的 --agents-scope 值: ${val}（仅支持 global 或 project）`);
+          }
+          flags.agentsScope = val;
+        }
+        i += 1;
+        break;
+      case '--roles':
+        if (i + 1 >= argv.length) {
+          throw new Error(`参数 --roles 缺少角色列表（可选: ${DEFAULT_ROLES.join(',')}）`);
+        }
+        flags.roles = parseRolesList(argv[i + 1]);
         i += 1;
         break;
       case '-a':
@@ -795,12 +1030,20 @@ function parseArgs(argv) {
   }
 
   const command = positional[0] || null;
+  if (command === 'agents') {
+    const subcommand = positional[1] || null;
+    if (positional.length > 2) {
+      throw new Error(`多余的位置参数: ${positional.slice(2).join(' ')}`);
+    }
+    return { command, subcommand, target: flags.target, flags };
+  }
+
   const target = flags.target || positional[1] || null;
   if (positional.length > (flags.target ? 1 : 2)) {
     throw new Error(`多余的位置参数: ${positional.slice(flags.target ? 1 : 2).join(' ')}`);
   }
 
-  return { command, target, flags };
+  return { command, subcommand: null, target, flags };
 }
 
 function validateTargetDir(rawTarget) {
@@ -844,55 +1087,271 @@ function printSizeNotice(overrideContent, quiet = false) {
   }
 }
 
-function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
+function cmdAgentsInstall(flags) {
+  const templates = loadTemplates();
+  const globalDir = getGlobalAgentsDir();
+  const roles = flags.roles || [...DEFAULT_ROLES];
+  const res = syncRolesToDir({
+    dirPath: globalDir,
+    displayPrefix: `${globalDir}${path.sep}`,
+    roles,
+    templates,
+    flags,
+    pruneExtraManaged: Boolean(flags.roles),
+  });
+
+  console.log(`全局角色目录: ${globalDir}`);
+  console.log(`目标角色集合: ${roles.join(', ')}`);
+  if (res.actions.length === 0) {
+    console.log('[完成] 所有全局托管角色均已是最新，无需改动。');
+  } else {
+    for (const act of res.actions) {
+      console.log(`- ${act}`);
+    }
+  }
+  if (!flags.dryRun) {
+    console.log('\n[下一步] 请在 Codex Desktop / IDE 中重新打开或新开会话，使全局子代理角色生效。');
+  }
+}
+
+function cmdAgentsSync(flags) {
+  const templates = loadTemplates();
+  const globalDir = getGlobalAgentsDir();
+  const scan = scanManagedRoleFiles(globalDir);
+  if (scan.managed.length === 0) {
+    throw new Error(
+      `全局角色目录 (${globalDir}) 尚未检测到本脚本托管的角色。请先运行 codex-kit agents install。`,
+    );
+  }
+  const roles = flags.roles || [...DEFAULT_ROLES];
+  const res = syncRolesToDir({
+    dirPath: globalDir,
+    displayPrefix: `${globalDir}${path.sep}`,
+    roles,
+    templates,
+    flags,
+    pruneExtraManaged: Boolean(flags.roles),
+  });
+
+  console.log(`全局角色目录: ${globalDir}`);
+  console.log(`同步角色集合: ${roles.join(', ')}`);
+  if (res.actions.length === 0) {
+    console.log('[完成] 所有全局托管角色均已是最新，无需改动。');
+  } else {
+    for (const act of res.actions) {
+      console.log(`- ${act}`);
+    }
+  }
+  if (!flags.dryRun && res.hasMaterialChange) {
+    console.log('\n[下一步] 请在 Codex Desktop / IDE 中重新打开或新开会话以加载最新角色定义。');
+  }
+}
+
+function formatRoleStateLine(detail) {
+  switch (detail.state) {
+    case 'up_to_date':
+      return `已托管且最新 (${shortSha(detail.currentHash)})`;
+    case 'outdated':
+      return `已托管但已过时（当前=${shortSha(detail.currentHash)}，最新=${shortSha(detail.expectedHash)}）`;
+    case 'unmanaged':
+      return '存在，但非本脚本托管';
+    case 'missing':
+    default:
+      return '不存在';
+  }
+}
+
+function cmdAgentsStatus() {
+  const templates = loadTemplates();
+  const globalDir = getGlobalAgentsDir();
+  const check = inspectRolesInDir(globalDir, DEFAULT_ROLES, templates);
+
+  console.log(`全局角色目录: ${globalDir}`);
+  let stateLabel = '未安装';
+  if (check.allManaged && !check.needsSync) {
+    stateLabel = '已安装（完整且最新）';
+  } else if (check.allManaged) {
+    stateLabel = '已安装（需同步）';
+  } else if (check.anyManaged) {
+    stateLabel = '部分安装（建议运行 codex-kit agents install 修复）';
+  } else if (check.anyExists) {
+    stateLabel = '未安装（但存在非托管同名角色文件）';
+  }
+  console.log(`全局角色状态: ${stateLabel}`);
+  for (const d of check.details) {
+    console.log(`  - ${d.fileName}: ${formatRoleStateLine(d)}`);
+  }
+  if (check.extraUnmanaged.length > 0) {
+    console.log(
+      `其他自定义角色（不受本脚本管理）: ${check.extraUnmanaged.map((i) => i.fileName).join(', ')}`,
+    );
+  }
+  return check;
+}
+
+function cmdAgentsUninstall(flags) {
+  const globalDir = getGlobalAgentsDir();
+  const prefix = flags.dryRun ? '[预览] ' : '';
+  const actions = [];
+  const scan = scanManagedRoleFiles(globalDir);
+
+  for (const item of scan.managed) {
+    if (!flags.dryRun) {
+      fs.unlinkSync(item.fullPath);
+    }
+    actions.push(`${prefix}删除受托管全局角色: ${item.fullPath}`);
+  }
+
+  if (scan.unmanaged.length > 0) {
+    actions.push(
+      `[保留] 未触碰用户自定义角色: ${scan.unmanaged.map((i) => i.fileName).join(', ')}`,
+    );
+  }
+
+  if (actions.length > 0 && scan.unmanaged.length === 0) {
+    const emptyAfter = flags.dryRun
+      ? fs.existsSync(globalDir) &&
+        fs
+          .readdirSync(globalDir)
+          .every((name) => scan.managed.some((m) => m.fileName === name))
+      : removeDirIfEmpty(globalDir, false);
+    if (emptyAfter && fs.existsSync(globalDir)) {
+      actions.push(`${prefix}清理空目录: ${globalDir}`);
+    }
+  }
+
+  console.log(`全局角色目录: ${globalDir}`);
+  if (actions.length === 0) {
+    console.log('[完成] 全局角色目录中没有本脚本托管的残留文件。');
+  } else {
+    for (const act of actions) {
+      console.log(`- ${act}`);
+    }
+  }
+}
+
+function applyWritePlan({ targetDir, mode, agentsScope, roles, templates, flags, isSync }) {
   const paths = getTargetPaths(targetDir);
   const gitCtx = inspectGitContext(targetDir);
   const prefix = flags.dryRun ? '[预览] ' : '';
+  const globalAgentsDir = getGlobalAgentsDir();
 
-  const managedRelFiles = ['AGENTS.override.md', '.codex/agents/implementer.toml'];
+  const projectManagedRelFiles = ['AGENTS.override.md'];
   if (mode === 'local') {
-    managedRelFiles.push('AGENTS.local.md');
+    projectManagedRelFiles.push('AGENTS.local.md');
+  }
+  if (agentsScope === 'project') {
+    for (const roleName of roles) {
+      projectManagedRelFiles.push(`.codex/agents/${roleName}.toml`);
+    }
   }
 
-  // 严格 tracked 保护：目标文件若已被该仓库 Git 跟踪，默认拒绝写入以防污染 git diff
-  const tracked = checkTrackedFiles(gitCtx, targetDir, managedRelFiles);
+  const legacyProjectScan = scanManagedRoleFiles(paths.agentsDir);
+  const legacyToRemove =
+    agentsScope === 'global'
+      ? legacyProjectScan.managed
+      : legacyProjectScan.managed.filter((item) => !roles.includes(item.roleName));
+
+  const trackedCheckPaths = [
+    ...projectManagedRelFiles,
+    ...legacyToRemove.map((item) => `.codex/agents/${item.fileName}`),
+  ];
+
+  const tracked = checkTrackedFiles(gitCtx, targetDir, trackedCheckPaths);
   if (tracked.length > 0 && !flags.force) {
     throw new Error(
-      `检测到以下目标文件已被该仓库 Git 跟踪，继续写入会污染 git diff（.git/info/exclude 无法忽略已跟踪文件）：\n` +
-        tracked.map((f) => `  - ${f}`).join('\n') +
-        '\n建议先让团队将其移出 Git 跟踪并加入 .gitignore；如确需强行写入，请追加 --force 重试。',
+      `检测到以下目标文件已被该仓库 Git 跟踪，为避免污染 git diff 已中止: ${tracked.join(', ')}\n` +
+        '建议先确认是否应从 Git 跟踪移除并加入 .gitignore；如确定接受改动，请追加 --force。',
     );
   }
 
   const baseRaw = readNormalizedFile(paths.baseAgents);
   const overrideRaw = readNormalizedFile(paths.overrideAgents);
   const localRaw = readNormalizedFile(paths.localAgents);
-  const implRaw = readNormalizedFile(paths.implementerToml);
 
   const overrideInfo = parseManagedOverride(overrideRaw);
   const localInfo = parseManagedLocal(localRaw);
-  const implInfo = parseManagedToml(implRaw);
 
-  if (overrideInfo.exists && !overrideInfo.managed && !flags.force) {
+  const conflicts = [];
+  if (overrideInfo.exists && !overrideInfo.managed) {
+    conflicts.push('AGENTS.override.md');
+  }
+  if (mode === 'local' && !isSync && localInfo.exists && !localInfo.managed) {
+    conflicts.push('AGENTS.local.md');
+  }
+  if (conflicts.length > 0 && !flags.force) {
     throw new Error(
-      '目标目录已存在非本脚本托管的 AGENTS.override.md。\n如确认要覆盖（会自动先备份原文件），请追加 --force 重试。',
+      `检测到以下文件已存在且非本脚本托管，为避免误覆盖已中止: ${conflicts.join(', ')}\n` +
+        '如确认覆盖，请追加 --force（脚本会先生成 .bak.<时间戳> 备份）。',
     );
   }
-  if (implInfo.exists && !implInfo.managed && !flags.force) {
-    throw new Error(
-      '目标目录已存在非本脚本托管的 .codex/agents/implementer.toml。\n如确认要覆盖（会自动先备份原文件），请追加 --force 重试。',
-    );
-  }
 
-  let effectiveRuleText = templates.agents.trim();
-  let ruleSourceLabel = 'templates/AGENTS.md';
   const actions = [];
   const warnings = [];
   let hasMaterialChange = false;
 
+  if (agentsScope === 'global') {
+    if (!flags._skipGlobalAgentsSync) {
+      const globalRes = syncRolesToDir({
+        dirPath: globalAgentsDir,
+        displayPrefix: `${globalAgentsDir}${path.sep}`,
+        roles,
+        templates,
+        flags,
+        pruneExtraManaged: Boolean(flags.roles),
+      });
+      actions.push(...globalRes.actions);
+      warnings.push(...globalRes.warnings);
+      if (globalRes.hasMaterialChange) hasMaterialChange = true;
+    }
+
+    if (legacyToRemove.length > 0) {
+      for (const item of legacyToRemove) {
+        if (!flags.dryRun) {
+          fs.unlinkSync(item.fullPath);
+        }
+        actions.push(
+          `${prefix}迁移清理项目级旧托管角色: .codex/agents/${item.fileName}（已统一由全局 ${globalAgentsDir} 管理）`,
+        );
+        hasMaterialChange = true;
+      }
+      if (!flags.dryRun) {
+        if (removeDirIfEmpty(paths.agentsDir, false)) {
+          actions.push(`${prefix}清理空目录 .codex/agents`);
+        }
+        if (removeDirIfEmpty(paths.codexDir, false)) {
+          actions.push(`${prefix}清理空目录 .codex`);
+        }
+      } else if (legacyProjectScan.unmanaged.length === 0) {
+        actions.push(`${prefix}若 .codex/agents 与 .codex 为空将一并清理`);
+      }
+    }
+    if (legacyProjectScan.unmanaged.length > 0 && !flags.quietIfUnchanged) {
+      warnings.push(
+        `项目内存在非托管自定义角色（已保留未动，项目级同名角色会覆盖全局角色）: ${legacyProjectScan.unmanaged
+          .map((i) => `.codex/agents/${i.fileName}`)
+          .join(', ')}`,
+      );
+    }
+  } else {
+    const projectRes = syncRolesToDir({
+      dirPath: paths.agentsDir,
+      displayPrefix: '.codex/agents/',
+      roles,
+      templates,
+      flags,
+      pruneExtraManaged: true,
+    });
+    actions.push(...projectRes.actions);
+    warnings.push(...projectRes.warnings);
+    if (projectRes.hasMaterialChange) hasMaterialChange = true;
+  }
+
+  let effectiveRuleText = templates.agents.trim();
+  let ruleSourceLabel = 'templates/AGENTS.md';
+
   if (mode === 'local') {
     const expectedLocal = buildLocalFile(templates.agents);
-
     if (!localInfo.exists) {
       if (!flags.dryRun) {
         writeUtf8NoBom(paths.localAgents, expectedLocal);
@@ -941,12 +1400,13 @@ function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
 
   const nextOverride = buildOverrideFile({
     mode,
+    agentsScope,
+    roles,
     baseContent: baseRaw,
     ruleContent: effectiveRuleText,
     ruleSourceLabel,
     templateAgentsHash: sha256(templates.agents.trim()),
   });
-  const nextImpl = buildImplementerFile(templates.implementer);
 
   if (overrideInfo.exists && !overrideInfo.managed && flags.force) {
     const bak = backupFile(paths.overrideAgents, flags.dryRun);
@@ -965,21 +1425,8 @@ function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
     hasMaterialChange = true;
   }
 
-  if (implInfo.exists && !implInfo.managed && flags.force) {
-    const bak = backupFile(paths.implementerToml, flags.dryRun);
-    actions.push(`${prefix}备份非托管 .codex/agents/implementer.toml -> ${path.basename(bak)}`);
-    hasMaterialChange = true;
-  }
-  if (implRaw !== nextImpl) {
-    if (!flags.dryRun) {
-      writeUtf8NoBom(paths.implementerToml, nextImpl);
-    }
-    actions.push(`${prefix}${implInfo.exists ? '更新' : '写入'} .codex/agents/implementer.toml`);
-    hasMaterialChange = true;
-  }
-
   if (!flags.noExclude) {
-    const excludeEntries = managedRelFiles.map((rel) =>
+    const excludeEntries = projectManagedRelFiles.map((rel) =>
       toGitExcludeEntry(gitCtx.subDirPosix, rel),
     );
     const excludeRes = updateGitExclude(gitCtx, excludeEntries, flags.dryRun);
@@ -1016,16 +1463,15 @@ function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
 
   if (tracked.length > 0) {
     warnings.push(
-      `已按 --force 写入被 Git 跟踪的文件（.git/info/exclude 无法隐藏其改动）: ${tracked.join(', ')}`,
+      `已按 --force 处理被 Git 跟踪的文件（.git/info/exclude 无法隐藏其改动）: ${tracked.join(', ')}`,
     );
   }
 
-  const regRes = registerProject(targetDir, flags.dryRun);
+  const regRes = registerProject(targetDir, agentsScope, flags.dryRun);
   if (regRes.status === 'added' && !flags.quietIfUnchanged) {
     actions.push(`${prefix}记录到本机项目清单: ${regRes.registryPath}`);
   }
 
-  // 静默模式（供 Git Hook 调用）：若无任何实际变更且无警告，保持零输出
   if (flags.quietIfUnchanged && !hasMaterialChange && warnings.length === 0) {
     return { hasMaterialChange: false, warningsCount: 0 };
   }
@@ -1033,7 +1479,7 @@ function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
   if (flags.quietIfUnchanged) {
     if (hasMaterialChange) {
       console.log(
-        `[codex-kit] ${flags._batch ? `[${targetDir}] ` : ''}检测到规则更新，已自动重新同步 AGENTS.override.md / implementer.toml（请在 Codex 中新开会话以加载最新指引）。`,
+        `[codex-kit] ${flags._batch ? `[${targetDir}] ` : ''}检测到规则或角色更新，已自动重新同步（请在 Codex 中新开会话以加载最新配置）。`,
       );
     }
     printSizeNotice(nextOverride, true);
@@ -1047,9 +1493,12 @@ function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
   console.log(
     `协作模式: ${mode === 'local' ? 'local (AGENTS.md + AGENTS.local.md -> AGENTS.override.md)' : 'template (AGENTS.md + 模板 -> AGENTS.override.md)'}`,
   );
+  console.log(
+    `角色作用域: ${agentsScope === 'global' ? `global (${globalAgentsDir})` : `project (${paths.agentsDir})`} | 角色: ${roles.join(', ')}`,
+  );
 
   if (actions.length === 0) {
-    console.log('[完成] 所有托管文件、忽略配置与 Hook 均已是最新，无需改动。');
+    console.log('[完成] 所有托管文件、角色、忽略配置与 Hook 均已是最新，无需改动。');
   } else {
     for (const act of actions) {
       console.log(`- ${act}`);
@@ -1064,7 +1513,7 @@ function applyWritePlan({ targetDir, mode, templates, flags, isSync }) {
 
   if (!flags.dryRun && !flags._batch) {
     console.log(
-      '\n[下一步] 请在 Codex Desktop / IDE 中重新打开或新开会话，使 AGENTS.override.md 与 implementer 角色生效。',
+      `\n[下一步] 请在 Codex Desktop / IDE 中重新打开或新开会话，使 AGENTS.override.md 与 ${roles.join(' / ')} 角色生效。`,
     );
   }
 
@@ -1081,18 +1530,27 @@ function cmdInstall(targetDir, flags) {
     : overrideInfo.managed && overrideInfo.meta?.mode === 'local'
       ? 'local'
       : 'template';
-  applyWritePlan({ targetDir, mode, templates, flags, isSync: false });
+  const agentsScope =
+    flags.agentsScope ||
+    (overrideInfo.managed &&
+    (overrideInfo.meta?.agents_scope === 'global' || overrideInfo.meta?.agents_scope === 'project')
+      ? overrideInfo.meta.agents_scope
+      : 'global');
+  const roles =
+    flags.roles ||
+    (overrideInfo.managed ? parseMetaRoles(overrideInfo.meta) : [...DEFAULT_ROLES]);
+  applyWritePlan({ targetDir, mode, agentsScope, roles, templates, flags, isSync: false });
 }
 
 function cmdSync(targetDir, flags) {
   const templates = loadTemplates();
   const paths = getTargetPaths(targetDir);
   const overrideInfo = parseManagedOverride(readNormalizedFile(paths.overrideAgents));
-  const implInfo = parseManagedToml(readNormalizedFile(paths.implementerToml));
+  const projectScan = scanManagedRoleFiles(paths.agentsDir);
 
-  if (!overrideInfo.managed && !implInfo.managed) {
+  if (!overrideInfo.managed && projectScan.managed.length === 0) {
     if (flags.quietIfUnchanged) {
-      return;
+      return { hasMaterialChange: false, warningsCount: 0 };
     }
     throw new Error('目标项目尚未通过本脚本安装（未检测到托管标记）。请先运行 install 命令。');
   }
@@ -1102,26 +1560,42 @@ function cmdSync(targetDir, flags) {
       ? 'local'
       : 'template';
 
-  return applyWritePlan({ targetDir, mode, templates, flags, isSync: true });
+  const agentsScope =
+    flags.agentsScope ||
+    (overrideInfo.meta?.agents_scope === 'project' ? 'project' : 'global');
+  const roles = flags.roles || parseMetaRoles(overrideInfo.meta);
+
+  return applyWritePlan({ targetDir, mode, agentsScope, roles, templates, flags, isSync: true });
 }
 
 function cmdStatus(targetDir) {
   const templates = loadTemplates();
   const paths = getTargetPaths(targetDir);
   const gitCtx = inspectGitContext(targetDir);
+  const globalAgentsDir = getGlobalAgentsDir();
 
   const baseRaw = readNormalizedFile(paths.baseAgents);
   const overrideRaw = readNormalizedFile(paths.overrideAgents);
   const localRaw = readNormalizedFile(paths.localAgents);
-  const implRaw = readNormalizedFile(paths.implementerToml);
 
   const overrideInfo = parseManagedOverride(overrideRaw);
   const localInfo = parseManagedLocal(localRaw);
-  const implInfo = parseManagedToml(implRaw);
+  const projectScan = scanManagedRoleFiles(paths.agentsDir);
+
+  const agentsScope =
+    overrideInfo.meta?.agents_scope === 'project'
+      ? 'project'
+      : overrideInfo.meta?.agents_scope === 'global'
+        ? 'global'
+        : projectScan.managed.length > 0
+          ? 'project'
+          : 'global';
+  const expectedRoles = parseMetaRoles(overrideInfo.meta);
+  const activeRolesDir = agentsScope === 'global' ? globalAgentsDir : paths.agentsDir;
+  const roleCheck = inspectRolesInDir(activeRolesDir, expectedRoles, templates);
 
   const currentBaseHash = baseRaw && baseRaw.trim().length > 0 ? sha256(baseRaw.trim()) : 'none';
   const currentTemplateAgentsHash = sha256(templates.agents.trim());
-  const currentTemplateImplHash = sha256(templates.implementer.trim());
 
   console.log(`目标项目: ${targetDir}`);
   console.log(
@@ -1132,12 +1606,18 @@ function cmdStatus(targetDir) {
     }`,
   );
 
+  const hasLegacyProjectRolesInGlobal =
+    agentsScope === 'global' && projectScan.managed.length > 0;
+  const isV1Override = overrideInfo.managed && overrideInfo.meta?.version !== KIT_VERSION;
+
   let installState = '未安装';
-  if (overrideInfo.managed && implInfo.managed) {
+  let healthy = false;
+  if (overrideInfo.managed && roleCheck.allManaged && !hasLegacyProjectRolesInGlobal) {
     installState = '已安装（完整）';
-  } else if (overrideInfo.managed || implInfo.managed) {
-    installState = '部分安装（建议运行 sync 或 install 修复）';
-  } else if (overrideInfo.exists || implInfo.exists) {
+    healthy = true;
+  } else if (overrideInfo.managed || projectScan.managed.length > 0) {
+    installState = '部分安装或待迁移（建议运行 sync 或 install 修复）';
+  } else if (overrideInfo.exists || projectScan.unmanaged.length > 0) {
     installState = '未安装（但存在非托管同名文件）';
   }
   console.log(`安装状态: ${installState}`);
@@ -1145,9 +1625,12 @@ function cmdStatus(targetDir) {
   const mode = overrideInfo.meta?.mode || (localInfo.managed ? 'local' : 'template');
   if (overrideInfo.managed) {
     console.log(`协作模式: ${mode}`);
+    console.log(
+      `角色作用域: ${agentsScope} (${activeRolesDir}) | 角色: ${expectedRoles.join(', ')}`,
+    );
   }
 
-  let needsSync = false;
+  let needsSync = isV1Override || hasLegacyProjectRolesInGlobal || roleCheck.needsSync;
 
   if (currentBaseHash === 'none') {
     console.log('原 AGENTS.md: 不存在（或为空）');
@@ -1155,112 +1638,129 @@ function cmdStatus(targetDir) {
     const baseChanged = overrideInfo.meta?.base_sha256 !== currentBaseHash;
     if (baseChanged) needsSync = true;
     console.log(
-      `原 AGENTS.md: 存在 (sha256=${shortSha(currentBaseHash)}) -> ${
-        baseChanged ? '已变更，需运行 sync 重新合成' : '已同步'
-      }`,
+      `原 AGENTS.md: 存在 (${baseChanged ? '已变更，需 sync 重新合成' : '已同步'})`,
     );
   } else {
-    console.log(`原 AGENTS.md: 存在 (sha256=${shortSha(currentBaseHash)})`);
+    console.log('原 AGENTS.md: 存在（未合并）');
   }
 
-  if (!overrideInfo.exists) {
-    console.log('AGENTS.override.md: 不存在');
-  } else if (!overrideInfo.managed) {
-    console.log('AGENTS.override.md: 存在（非本脚本托管，存在冲突）');
-  } else {
-    const bytes = Buffer.byteLength(overrideRaw, 'utf8');
-    const sizeLabel = bytes > DEFAULT_MAX_BYTES ? `超限 (> ${DEFAULT_MAX_BYTES})` : '正常';
-    console.log(`AGENTS.override.md: 已托管 (${bytes} / ${DEFAULT_MAX_BYTES} bytes, ${sizeLabel})`);
-
+  if (overrideInfo.managed) {
+    let ruleStatus = '最新';
     if (mode === 'local') {
       if (!localInfo.exists) {
+        ruleStatus = '缺少 AGENTS.local.md，需 sync 修复';
         needsSync = true;
-        console.log('AGENTS.local.md: 缺失（local 模式需要该文件，运行 install --with-local 可恢复）');
-      } else {
-        const localBodyHash = sha256(localInfo.body);
-        const localChanged = overrideInfo.meta?.rule_sha256 !== localBodyHash;
-        if (localChanged) needsSync = true;
-        const tplDiff =
-          localInfo.managed && localInfo.meta?.template_sha256 !== currentTemplateAgentsHash;
-        console.log(
-          `AGENTS.local.md: ${localInfo.managed ? '已托管' : '用户自建'} -> ${
-            localChanged
-              ? '已修改，需运行 sync 同步到 AGENTS.override.md'
-              : '已同步到 AGENTS.override.md'
-          }${tplDiff ? '（配置包模板有新版，可按需 sync --update-local）' : ''}`,
-        );
+      } else if (overrideInfo.meta?.rule_sha256 !== sha256(localInfo.body)) {
+        ruleStatus = 'AGENTS.local.md 已变更，需 sync 重新合成';
+        needsSync = true;
+      } else if (localInfo.managed && localInfo.meta?.template_sha256 !== currentTemplateAgentsHash) {
+        ruleStatus = '已同步（配置包模板有更新，可选 sync --update-local 刷新）';
       }
-    } else {
-      const ruleChanged = overrideInfo.meta?.rule_sha256 !== currentTemplateAgentsHash;
-      if (ruleChanged) needsSync = true;
-      console.log(
-        `规则模板 (templates/AGENTS.md): ${ruleChanged ? '配置包模板已更新，需运行 sync' : '已是最新'}`,
+    } else if (overrideInfo.meta?.rule_sha256 !== currentTemplateAgentsHash) {
+      ruleStatus = '模板已更新，需 sync 重新合成';
+      needsSync = true;
+    }
+    const bytes = Buffer.byteLength(overrideRaw, 'utf8');
+    console.log(
+      `AGENTS.override.md: 已托管 (${ruleStatus}，${bytes} / ${DEFAULT_MAX_BYTES} bytes${isV1Override ? '，旧版 v1 头待升级' : ''})`,
+    );
+    if (bytes > DEFAULT_MAX_BYTES) {
+      console.warn(
+        `[警告] AGENTS.override.md 超出 ${DEFAULT_MAX_BYTES} bytes (32 KiB)，建议在 ~/.codex/config.toml 中调大 project_doc_max_bytes。`,
       );
+    }
+  } else if (overrideInfo.exists) {
+    console.log('AGENTS.override.md: 存在，但非本脚本托管');
+  } else {
+    console.log('AGENTS.override.md: 不存在');
+  }
+
+  if (mode === 'local' || localInfo.exists) {
+    if (!localInfo.exists) {
+      console.log('AGENTS.local.md: 不存在');
+    } else if (localInfo.managed) {
+      const modified = sha256(localInfo.body) !== localInfo.meta?.template_sha256;
+      console.log(`AGENTS.local.md: 已托管 (${modified ? '含本地微调' : '与初始模板一致'})`);
+    } else {
+      console.log('AGENTS.local.md: 存在，但非本脚本托管');
     }
   }
 
-  if (!implInfo.exists) {
-    console.log('.codex/agents/implementer.toml: 不存在');
-  } else if (!implInfo.managed) {
-    console.log('.codex/agents/implementer.toml: 存在（非本脚本托管，存在冲突）');
-  } else {
-    const implChanged = implInfo.meta?.template_sha256 !== currentTemplateImplHash;
-    if (implChanged) needsSync = true;
+  console.log(
+    `子代理角色 (${agentsScope === 'global' ? `全局 ${globalAgentsDir}` : `项目 ${paths.agentsDir}`}):`,
+  );
+  for (const d of roleCheck.details) {
+    console.log(`  - ${d.fileName}: ${formatRoleStateLine(d)}`);
+  }
+
+  if (hasLegacyProjectRolesInGlobal) {
+    console.warn(
+      `[提示] 检测到项目内残留旧版托管角色 (${projectScan.managed.map((i) => `.codex/agents/${i.fileName}`).join(', ')})，运行 sync 可自动迁移清理。`,
+    );
+  }
+  if (agentsScope === 'global' && projectScan.unmanaged.length > 0) {
     console.log(
-      `.codex/agents/implementer.toml: 已托管 -> ${implChanged ? '配置包模板已更新，需运行 sync' : '已是最新'}`,
+      `项目内非托管自定义角色（不受管理）: ${projectScan.unmanaged.map((i) => `.codex/agents/${i.fileName}`).join(', ')}`,
     );
   }
 
   if (gitCtx.isGitRepo) {
+    const expectedExcludeRels = ['AGENTS.override.md'];
+    if (mode === 'local') expectedExcludeRels.push('AGENTS.local.md');
+    if (agentsScope === 'project') {
+      for (const roleName of expectedRoles) {
+        expectedExcludeRels.push(`.codex/agents/${roleName}.toml`);
+      }
+    }
+    const expectedExcludeEntries = expectedExcludeRels.map((rel) =>
+      toGitExcludeEntry(gitCtx.subDirPosix, rel),
+    );
     const excludeRaw = readNormalizedFile(gitCtx.excludePath);
-    const block = parseExcludeBlock(excludeRaw, gitCtx.subDirPosix);
-    const expectedRel = ['AGENTS.override.md', '.codex/agents/implementer.toml'];
-    if (mode === 'local' && localInfo.exists) {
-      expectedRel.push('AGENTS.local.md');
+    const excludeBlock = parseExcludeBlock(excludeRaw, gitCtx.subDirPosix);
+    const excludeAligned =
+      excludeBlock.found &&
+      expectedExcludeEntries.every((e) => excludeBlock.entries.includes(e)) &&
+      excludeBlock.entries.every((e) => expectedExcludeEntries.includes(e));
+    if (overrideInfo.managed && !excludeAligned) {
+      needsSync = true;
     }
-    const expectedEntries = expectedRel.map((rel) => toGitExcludeEntry(gitCtx.subDirPosix, rel));
-    const missing = expectedEntries.filter((e) => !block.entries.includes(e));
-
-    if (!block.found) {
-      console.log(`Git 本地忽略 (${gitCtx.excludePath}): 未配置本脚本忽略块`);
-    } else if (missing.length > 0 && overrideInfo.managed) {
-      console.log(`Git 本地忽略 (${gitCtx.excludePath}): 缺少条目 ${missing.join(', ')}`);
-    } else {
-      console.log(`Git 本地忽略 (${gitCtx.excludePath}): 已配置 (${block.entries.join(', ')})`);
-    }
+    console.log(
+      `Git 本地忽略 (.git/info/exclude): ${
+        !excludeBlock.found
+          ? '未配置本脚本忽略块'
+          : excludeAligned
+            ? `已配置且一致 (${gitCtx.excludePath})`
+            : '已配置但与当前作用域/文件不一致（建议 sync 更新）'
+      }`,
+    );
 
     const hookStatus = inspectHooksStatus(gitCtx, targetDir);
     if (!hookStatus.supported) {
-      console.log(
-        `Git 自动同步 Hook: 未启用（${hookStatus.reason}，为避免污染仓库 Hook 不会自动写入）`,
-      );
+      console.log(`本地自动同步 Hook: 未启用 (${hookStatus.reason})`);
     } else if (hookStatus.installed.length === 0) {
-      console.log('Git 自动同步 Hook: 未挂载（可运行 install/sync --with-hooks 启用）');
-    } else if (hookStatus.missing.length > 0) {
+      console.log('本地自动同步 Hook: 未挂载（可选 install/sync --with-hooks 启用）');
+    } else if (hookStatus.missing.length > 0 || hookStatus.outdated.length > 0) {
       console.log(
-        `Git 自动同步 Hook: 部分挂载 (已挂载: ${hookStatus.installed.join(', ')}; 缺少: ${hookStatus.missing.join(', ')})`,
-      );
-    } else if (hookStatus.outdated.length > 0) {
-      console.log(
-        `Git 自动同步 Hook: 已挂载但配置已过期 (${hookStatus.outdated.join(', ')})，建议运行 sync --with-hooks 刷新`,
+        `本地自动同步 Hook: 已部分挂载/待刷新 (已装: ${hookStatus.installed.join(', ')})`,
       );
     } else {
-      console.log(`Git 自动同步 Hook: 已挂载且最新 (${hookStatus.installed.join(', ')})`);
+      console.log(`本地自动同步 Hook: 已挂载且最新 (${hookStatus.installed.join(', ')})`);
     }
 
-    const tracked = checkTrackedFiles(gitCtx, targetDir, expectedRel);
+    const tracked = checkTrackedFiles(gitCtx, targetDir, expectedExcludeRels);
     if (tracked.length > 0) {
       console.warn(
-        `[警告] 以下目标文件已被 Git 跟踪（默认写入会被严格保护拦截，需清理跟踪或使用 --force）: ${tracked.join(', ')}`,
+        `[警告] 以下托管目标已被 Git 跟踪（.git/info/exclude 无法隐藏）: ${tracked.join(', ')}`,
       );
     }
   }
 
-  if (needsSync) {
-    console.log('\n[建议] 检测到内容变化，请运行 sync 命令重新同步。');
+  if (healthy && !needsSync) {
+    console.log('同步结论: 已是最新，无需同步。');
+  } else if (overrideInfo.managed || projectScan.managed.length > 0) {
+    console.log('同步结论: 需要运行 sync（或 install）更新。');
   }
 
-  const healthy = overrideInfo.managed && implInfo.managed;
   return { healthy, needsSync };
 }
 
@@ -1269,63 +1769,67 @@ function cmdUninstall(targetDir, flags) {
   const gitCtx = inspectGitContext(targetDir);
   const prefix = flags.dryRun ? '[预览] ' : '';
 
-  const overrideInfo = parseManagedOverride(readNormalizedFile(paths.overrideAgents));
-  const localInfo = parseManagedLocal(readNormalizedFile(paths.localAgents));
-  const implInfo = parseManagedToml(readNormalizedFile(paths.implementerToml));
+  const overrideRaw = readNormalizedFile(paths.overrideAgents);
+  const localRaw = readNormalizedFile(paths.localAgents);
 
-  const trackedSet = new Set(
-    checkTrackedFiles(gitCtx, targetDir, [
-      'AGENTS.override.md',
-      'AGENTS.local.md',
-      '.codex/agents/implementer.toml',
-    ]),
-  );
+  const overrideInfo = parseManagedOverride(overrideRaw);
+  const localInfo = parseManagedLocal(localRaw);
+  const projectScan = scanManagedRoleFiles(paths.agentsDir);
+
+  const toCheckTracked = [];
+  if (overrideInfo.managed) toCheckTracked.push('AGENTS.override.md');
+  for (const item of projectScan.managed) {
+    toCheckTracked.push(`.codex/agents/${item.fileName}`);
+  }
+  if (localInfo.managed && !flags.keepLocal) {
+    toCheckTracked.push('AGENTS.local.md');
+  }
+
+  const tracked = checkTrackedFiles(gitCtx, targetDir, toCheckTracked);
+  if (tracked.length > 0 && !flags.force) {
+    throw new Error(
+      `检测到以下待卸载文件已被该仓库 Git 跟踪，为避免产生删除 diff 已中止: ${tracked.join(', ')}\n` +
+        '如确认删除，请追加 --force。',
+    );
+  }
 
   const actions = [];
+
+  if (overrideInfo.managed) {
+    if (!flags.dryRun) fs.unlinkSync(paths.overrideAgents);
+    actions.push(`${prefix}删除受托管的 AGENTS.override.md`);
+  } else if (overrideInfo.exists) {
+    actions.push('[跳过] AGENTS.override.md 非本脚本托管，已保留');
+  }
+
+  for (const item of projectScan.managed) {
+    if (!flags.dryRun) fs.unlinkSync(item.fullPath);
+    actions.push(`${prefix}删除受托管的项目角色 .codex/agents/${item.fileName}`);
+  }
+  if (projectScan.unmanaged.length > 0) {
+    actions.push(
+      `[保留] 未触碰项目内非托管角色: ${projectScan.unmanaged.map((i) => `.codex/agents/${i.fileName}`).join(', ')}`,
+    );
+  }
+
+  if (projectScan.managed.length > 0) {
+    if (!flags.dryRun) {
+      if (removeDirIfEmpty(paths.agentsDir, false)) {
+        actions.push(`${prefix}清理空目录 .codex/agents`);
+      }
+      if (removeDirIfEmpty(paths.codexDir, false)) {
+        actions.push(`${prefix}清理空目录 .codex`);
+      }
+    } else if (projectScan.unmanaged.length === 0) {
+      actions.push(`${prefix}若 .codex/agents 与 .codex 为空将一并清理`);
+    }
+  }
+
   let keepLocalInExclude = false;
-
-  if (overrideInfo.exists) {
-    if (!overrideInfo.managed) {
-      actions.push('[跳过] AGENTS.override.md 非本脚本托管，未删除');
-    } else if (trackedSet.has('AGENTS.override.md') && !flags.force) {
-      actions.push(
-        '[跳过] AGENTS.override.md 已被 Git 跟踪，默认不删除以免污染工作区（如需删除请追加 --force）',
-      );
-    } else {
-      if (!flags.dryRun) fs.unlinkSync(paths.overrideAgents);
-      actions.push(`${prefix}删除受托管的 AGENTS.override.md`);
-    }
-  }
-
-  if (implInfo.exists) {
-    if (!implInfo.managed) {
-      actions.push('[跳过] .codex/agents/implementer.toml 非本脚本托管，未删除');
-    } else if (trackedSet.has('.codex/agents/implementer.toml') && !flags.force) {
-      actions.push(
-        '[跳过] .codex/agents/implementer.toml 已被 Git 跟踪，默认不删除以免污染工作区（如需删除请追加 --force）',
-      );
-    } else {
-      if (!flags.dryRun) fs.unlinkSync(paths.implementerToml);
-      actions.push(`${prefix}删除受托管的 .codex/agents/implementer.toml`);
-      if (removeDirIfEmpty(paths.agentsDir, flags.dryRun)) {
-        actions.push(`${prefix}清理空目录 .codex/agents/`);
-      }
-      if (removeDirIfEmpty(paths.codexDir, flags.dryRun)) {
-        actions.push(`${prefix}清理空目录 .codex/`);
-      }
-    }
-  }
-
-  if (localInfo.exists) {
+  if (localInfo.managed) {
     if (flags.keepLocal) {
       keepLocalInExclude = true;
       actions.push('[保留] 已按 --keep-local 保留 AGENTS.local.md');
-    } else if (!localInfo.managed) {
-      actions.push('[跳过] AGENTS.local.md 非本脚本托管，未删除');
-    } else if (trackedSet.has('AGENTS.local.md') && !flags.force) {
-      actions.push(
-        '[跳过] AGENTS.local.md 已被 Git 跟踪，默认不删除以免污染工作区（如需删除请追加 --force）',
-      );
     } else {
       const localModified = sha256(localInfo.body) !== localInfo.meta?.template_sha256;
       if (localModified && !flags.force) {
@@ -1338,6 +1842,8 @@ function cmdUninstall(targetDir, flags) {
         actions.push(`${prefix}删除受托管的 AGENTS.local.md`);
       }
     }
+  } else if (localInfo.exists) {
+    actions.push('[跳过] AGENTS.local.md 非本脚本托管，已保留');
   }
 
   if (gitCtx.isGitRepo) {
@@ -1376,6 +1882,13 @@ function cmdUninstall(targetDir, flags) {
       console.log(`- ${act}`);
     }
   }
+
+  const globalScan = scanManagedRoleFiles(getGlobalAgentsDir());
+  if (globalScan.managed.length > 0) {
+    console.log(
+      `[提示] 全局角色（${getGlobalAgentsDir()}）供本机多项目共享，未一并删除；如需卸载全局角色请运行 codex-kit agents uninstall。`,
+    );
+  }
 }
 
 function inspectProjectQuick(targetDir, templates) {
@@ -1388,27 +1901,41 @@ function inspectProjectQuick(targetDir, templates) {
   const baseRaw = readNormalizedFile(paths.baseAgents);
   const overrideRaw = readNormalizedFile(paths.overrideAgents);
   const localRaw = readNormalizedFile(paths.localAgents);
-  const implRaw = readNormalizedFile(paths.implementerToml);
 
   const overrideInfo = parseManagedOverride(overrideRaw);
   const localInfo = parseManagedLocal(localRaw);
-  const implInfo = parseManagedToml(implRaw);
+  const projectScan = scanManagedRoleFiles(paths.agentsDir);
 
-  if (!overrideInfo.managed && !implInfo.managed) {
+  if (!overrideInfo.managed && projectScan.managed.length === 0) {
     return { state: 'uninstalled', label: '未安装', pruneable: true };
   }
 
   const mode = overrideInfo.meta?.mode || (localInfo.managed ? 'local' : 'template');
+  const agentsScope =
+    overrideInfo.meta?.agents_scope === 'project'
+      ? 'project'
+      : overrideInfo.meta?.agents_scope === 'global'
+        ? 'global'
+        : projectScan.managed.length > 0
+          ? 'project'
+          : 'global';
+  const expectedRoles = parseMetaRoles(overrideInfo.meta);
+  const activeRolesDir = agentsScope === 'global' ? getGlobalAgentsDir() : paths.agentsDir;
+  const roleCheck = inspectRolesInDir(activeRolesDir, expectedRoles, templates);
+
   const currentBaseHash = baseRaw && baseRaw.trim().length > 0 ? sha256(baseRaw.trim()) : 'none';
   const currentTemplateAgentsHash = sha256(templates.agents.trim());
-  const currentTemplateImplHash = sha256(templates.implementer.trim());
 
-  let needsSync = false;
-  if (!overrideInfo.managed || !implInfo.managed) {
-    needsSync = true;
-  } else {
+  const hasLegacyProjectRoles = agentsScope === 'global' && projectScan.managed.length > 0;
+  let needsSync =
+    !overrideInfo.managed ||
+    overrideInfo.meta?.version !== KIT_VERSION ||
+    hasLegacyProjectRoles ||
+    !roleCheck.allManaged ||
+    roleCheck.needsSync;
+
+  if (overrideInfo.managed) {
     if (overrideInfo.meta?.base_sha256 !== currentBaseHash) needsSync = true;
-    if (implInfo.meta?.template_sha256 !== currentTemplateImplHash) needsSync = true;
     if (mode === 'local') {
       if (!localInfo.exists || overrideInfo.meta?.rule_sha256 !== sha256(localInfo.body)) {
         needsSync = true;
@@ -1432,13 +1959,14 @@ function inspectProjectQuick(targetDir, templates) {
     }
   }
 
-  const state = !overrideInfo.managed || !implInfo.managed
-    ? 'partial'
-    : needsSync
-      ? 'outdated'
-      : 'up_to_date';
+  const state =
+    !overrideInfo.managed || !roleCheck.allManaged
+      ? 'partial'
+      : needsSync
+        ? 'outdated'
+        : 'up_to_date';
   const label = state === 'partial' ? '部分安装' : needsSync ? '需同步' : '最新';
-  return { state, label, mode, hookLabel, pruneable: false };
+  return { state, label, mode, agentsScope, hookLabel, pruneable: false };
 }
 
 function cmdList(flags) {
@@ -1446,6 +1974,16 @@ function cmdList(flags) {
   const { registryPath, data } = loadRegistry();
   const prefix = flags.dryRun ? '[预览] ' : '';
 
+  const globalCheck = inspectRolesInDir(getGlobalAgentsDir(), DEFAULT_ROLES, templates);
+  const globalSummary =
+    globalCheck.allManaged && !globalCheck.needsSync
+      ? '完整且最新'
+      : globalCheck.allManaged
+        ? '需同步'
+        : globalCheck.anyManaged
+          ? '部分安装'
+          : '未安装';
+  console.log(`全局角色目录: ${getGlobalAgentsDir()} (${globalSummary})`);
   console.log(`项目清单: ${registryPath}`);
   if (data.projects.length === 0) {
     console.log('（当前没有已记录的项目；运行 install 或 sync 后会自动记录）');
@@ -1458,12 +1996,14 @@ function cmdList(flags) {
   for (let i = 0; i < data.projects.length; i += 1) {
     const item = data.projects[i];
     const info = inspectProjectQuick(item.path, templates);
-    if (flags.prune && info.pruneable) {
+    if (info.pruneable) {
       pruned.push({ item, info });
     } else {
       kept.push(item);
     }
-    const extra = info.pruneable ? '' : ` | mode=${info.mode} | ${info.hookLabel}`;
+    const extra = info.pruneable
+      ? ''
+      : ` | mode=${info.mode} | scope=${info.agentsScope} | ${info.hookLabel}`;
     console.log(`${i + 1}. [${info.label}] ${item.path}${extra}`);
   }
 
@@ -1472,7 +2012,7 @@ function cmdList(flags) {
       console.log('\n[清理] 未发现需要清理的失效条目。');
     } else {
       if (!flags.dryRun) {
-        saveRegistry(registryPath, { version: 1, projects: kept });
+        saveRegistry(registryPath, { version: 2, projects: kept });
       }
       console.log(`\n${prefix}[清理] 已移除 ${pruned.length} 条失效记录:`);
       for (const p of pruned) {
@@ -1495,12 +2035,18 @@ function cmdSyncAll(flags) {
 
   console.log(`批量同步已记录的 ${data.projects.length} 个项目（清单: ${registryPath}）`);
 
+  let globalSyncedOnce = false;
   for (let i = 0; i < data.projects.length; i += 1) {
     const targetPath = data.projects[i].path;
     console.log(`\n[${i + 1}/${data.projects.length}] ${targetPath}`);
     try {
       const targetDir = validateTargetDir(targetPath);
-      const res = cmdSync(targetDir, { ...flags, _batch: true });
+      const res = cmdSync(targetDir, {
+        ...flags,
+        _batch: true,
+        _skipGlobalAgentsSync: globalSyncedOnce,
+      });
+      globalSyncedOnce = true;
       if (res?.hasMaterialChange) {
         updatedCount += 1;
       } else {
@@ -1526,6 +2072,9 @@ function cmdSyncAll(flags) {
 
 function cmdStatusAll() {
   const { registryPath, data } = loadRegistry();
+  cmdAgentsStatus();
+  console.log('');
+
   if (data.projects.length === 0) {
     console.log(`项目清单 (${registryPath}) 为空，没有已记录的项目。`);
     return;
@@ -1566,9 +2115,33 @@ function cmdStatusAll() {
 }
 
 function main() {
-  const { command, target, flags } = parseArgs(process.argv.slice(2));
+  const { command, subcommand, target, flags } = parseArgs(process.argv.slice(2));
   if (flags.help || !command || command === 'help') {
     console.log(USAGE);
+    return;
+  }
+
+  if (command === 'agents') {
+    if (!subcommand || subcommand === 'help') {
+      console.log(USAGE);
+      return;
+    }
+    switch (subcommand) {
+      case 'install':
+        cmdAgentsInstall(flags);
+        break;
+      case 'sync':
+        cmdAgentsSync(flags);
+        break;
+      case 'status':
+        cmdAgentsStatus();
+        break;
+      case 'uninstall':
+        cmdAgentsUninstall(flags);
+        break;
+      default:
+        throw new Error(`未知 agents 子命令: ${subcommand}（支持: install / sync / status / uninstall）`);
+    }
     return;
   }
 
