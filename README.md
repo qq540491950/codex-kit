@@ -5,6 +5,9 @@
 ```text
 当前配置包/
 ├── README.md                              # 使用说明
+├── docs/
+│   ├── guide.md                           # 图文使用手册（CC Switch 聚合配置、检查与无痕清理）
+│   └── images/                            # 脱敏后的 CC Switch 界面截图
 ├── package.json                           # 注册全局命令 codex-kit（npm link）
 ├── prompts/
 │   └── setup-subagent.md                  # 团队通用提示词（自动拉取安装/同步 + 已安装目录无痕清理）
@@ -29,7 +32,7 @@ Codex 在同一目录按 `AGENTS.override.md` → `AGENTS.md` 顺序**只加载�
 
 ## 操作顺序
 
-1. 在 CC Switch 的 Codex 聚合页选定主代理供应商（强模型，负责方案、契约与亲自 Code Review）并设为默认；将子代理模型（低费用/高速模型）加入聚合，设置模型与推理强度（或默认），开启**“聚合模式下子 agent 用经典工具”**并按提示重启 Codex。
+1. 在 CC Switch 的 Codex 聚合页选定主代理供应商（强模型，负责方案、契约与亲自 Code Review）并设为默认（完整界面截图与开关核对见 [图文使用手册](docs/guide.md)）；将子代理模型（低费用/高速模型）加入聚合，设置模型与推理强度（或默认），开启**“聚合模式下子 agent 用经典工具”**并按提示重启 Codex。
 2. （首次在本机注册全局命令）在本配置包根目录执行一次 `npm link`（如不再需要可用 `npm unlink -g codex-subagent-kit` 解除；不 link 也可直接运行 `node scripts/codex-kit.mjs ...`）：
 
 ```bash
