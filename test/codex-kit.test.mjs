@@ -50,7 +50,7 @@ test('global lifecycle leaves cwd untouched and repeated sync does not write', t
   assert.match(read(rules), /全局代理协作规则/);
   for (const name of roles) {
     assert.ok(read(role(name)).includes('name = "' + name + '"'));
-    assert.doesNotMatch(read(role(name)), /^model\s*=/m);
+    assert.doesNotMatch(read(role(name)), /^\s*model\w*\s*=/m);
   }
   assert.match(ok('status'), /完整且最新/);
   assert.match(ok('sync'), /无需修改/);
@@ -180,10 +180,8 @@ test('cleanup preserves hand edits, tracked files, custom configuration and malf
 
 const templateText = (...parts) =>
   read(fileURLToPath(new URL('../templates/' + parts.join('/'), import.meta.url))).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
-const newRole = name => {
-  const body = templateText('.codex', 'agents', name + '.toml');
-  return '# codex-subagent-kit:managed version=3 role=' + name + ' template_sha256=' + hash(body) + '\n\n' + body + '\n';
-};
+const newRole = (name, body = templateText('.codex', 'agents', name + '.toml')) =>
+  '# codex-subagent-kit:managed version=3 role=' + name + ' template_sha256=' + hash(body) + '\n\n' + body + '\n';
 const globalBlock = (body, { keep = '1', eol = '\n' } = {}) =>
   ['<!-- codex-subagent-kit:begin-global version=3 keep=' + keep + ' template_sha256=' + hash(body) + ' -->',
     body, '<!-- codex-subagent-kit:end-global -->', ''].join('\n').replaceAll('\n', eol);
@@ -445,4 +443,72 @@ test('cleanup reports an invalid registry JSON once with its path and touches no
   ok('cleanup', '--all');
   assert.ok(!fs.existsSync(registry));
   assert.equal(read(override), oldOverride);
+});
+
+const pkg = JSON.parse(read(fileURLToPath(new URL('../package.json', import.meta.url))));
+const release = 'codex-kit v' + pkg.version.split('.').slice(0, 2).join('.');
+
+test('help and status report the package 3.1 release line for the isolated home', t => {
+  const { home, ok } = fixture(t);
+  assert.match(pkg.version, /^3\.1\.\d+$/);
+  const helpFirst = ok('--help').split('\n')[0];
+  assert.ok(helpFirst.startsWith(release + ' ·'), helpFirst);
+  const statusFirst = ok('status').split('\n')[0];
+  assert.ok(statusFirst.startsWith(release + ' ·'), statusFirst);
+  assert.ok(statusFirst.includes(home), statusFirst);
+});
+
+test('v3.0 managed global block and all roles upgrade in place keeping version=3', t => {
+  const { home, project, rules, role, ok, fail } = fixture(t);
+  const config = path.join(home, 'config.toml');
+  const custom = role('custom');
+  const projectRules = path.join(project, 'AGENTS.md');
+  write(config, '# keep\r\n');
+  write(custom, '# personal');
+  write(projectRules, '项目业务要求');
+  const prefix = '用户前缀\n\n';
+  const suffix = '用户后缀\n';
+  const oldBody = '旧 v3.0 全局规则\n第二行';
+  const expected = prefix + globalBlock(templateText('AGENTS.md'), { keep: '1' }) + suffix;
+  const files = [rules, role('researcher'), role('implementer'), role('tester'), config, custom, projectRules];
+  const snapshot = () => files.map(read);
+  const listing = () => [fs.readdirSync(home).sort(), fs.readdirSync(path.join(home, 'agents')).sort(), fs.readdirSync(project).sort()];
+
+  for (const command of ['sync', 'install']) {
+    write(rules, prefix + globalBlock(oldBody, { keep: '1' }) + suffix);
+    for (const name of roles) write(role(name), newRole(name, '旧 v3.0 ' + name));
+    const before = snapshot();
+    const dirs = listing();
+    assert.doesNotMatch(read(rules), /resume_agent/);
+
+    const status = fail('status');
+    assert.ok(status.split('\n')[0].startsWith(release + ' ·'));
+    assert.match(status, /AGENTS\.md\s+需要同步/);
+    for (const name of roles) assert.match(status, new RegExp(name + '\\.toml\\s+需要同步'));
+
+    const preview = ok(command, '--dry-run');
+    assert.match(preview, /\[预览\] 更新/);
+    assert.match(preview, /未写入任何文件/);
+    assert.deepEqual(snapshot(), before);
+    assert.deepEqual(listing(), dirs);
+
+    ok(command);
+    assert.equal(read(rules), expected);
+    assert.match(read(rules), /不调用[^\n]*resume_agent[^\n]*恢复/);
+    for (const name of roles) {
+      assert.equal(read(role(name)), newRole(name));
+      assert.doesNotMatch(read(role(name)), /^\s*model\w*\s*=/m);
+    }
+    assert.equal(read(config), '# keep\r\n');
+    assert.equal(read(custom), '# personal');
+    assert.equal(read(projectRules), '项目业务要求');
+    assert.deepEqual(fs.readdirSync(project), ['AGENTS.md']);
+    assert.match(ok('status'), /完整且最新/);
+
+    const upgraded = snapshot();
+    for (const again of ['sync', 'install']) {
+      assert.match(ok(again), /无需修改/);
+      assert.deepEqual(snapshot(), upgraded);
+    }
+  }
 });

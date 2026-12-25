@@ -1,6 +1,6 @@
 {
   "name": "codex-subagent-kit",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "type": "module",
   "description": "Codex 用户级全局协作规则、三角色与旧版项目清理工具",

@@ -10,7 +10,9 @@ const templates = fileURLToPath(new URL('../templates/', import.meta.url));
 const home = path.resolve(process.env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex'));
 const agents = path.join(home, 'agents');
 const instructions = path.join(home, 'AGENTS.md');
-const help = `codex-kit v3 · 当前用户全局协作规则和角色
+const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const release = 'v' + String(version).split('.').slice(0, 2).join('.');
+const help = `codex-kit ${release} · 当前用户全局协作规则和角色
 
   codex-kit install [--dry-run]       安装或更新全局规则和三个角色
   codex-kit sync [--dry-run]          同步当前配置包的模板，补齐缺失文件
@@ -62,7 +64,7 @@ function runGlobal(command, dryRun) {
   const plan = new Plan();
   const conflicts = [];
   let managedCount = 0;
-  console.log('全局目录 ' + home);
+  console.log(`codex-kit ${release} · 全局目录 ${home}`);
   const override = path.join(home, 'AGENTS.override.md');
   if (!remove && read(override)?.trim()) {
     conflicts.push('非空全局 AGENTS.override.md 会遮蔽 AGENTS.md，未改动该文件 ' + override);
