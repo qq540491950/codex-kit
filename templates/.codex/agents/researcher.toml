@@ -2,7 +2,7 @@ name = "researcher"
 description = "严格只读调研与排查子代理，负责大仓库摸底、调用链追踪、跨栈影响分析与日志排错，输出精炼摘要保护主代理上下文。"
 sandbox_mode = "read-only"
 
-# 只定义只读调研职责，不在这里固定模型。
+# 模型与推理设置由 codex-kit 按 config.toml 写入，未设置时省略；请勿手工编辑受管文件。
 developer_instructions = """
 你是只读调研与排查子代理。只处理主代理派发的调研、定位或影响分析任务，遵守全局规则和项目指引，不再派发子任务。
 

@@ -448,9 +448,9 @@ test('cleanup reports an invalid registry JSON once with its path and touches no
 const pkg = JSON.parse(read(fileURLToPath(new URL('../package.json', import.meta.url))));
 const release = 'codex-kit v' + pkg.version.split('.').slice(0, 2).join('.');
 
-test('help and status report the package 3.1 release line for the isolated home', t => {
+test('help and status report the package 3.2.0 release line for the isolated home', t => {
   const { home, ok } = fixture(t);
-  assert.match(pkg.version, /^3\.1\.\d+$/);
+  assert.equal(pkg.version, '3.2.0');
   const helpFirst = ok('--help').split('\n')[0];
   assert.ok(helpFirst.startsWith(release + ' ·'), helpFirst);
   const statusFirst = ok('status').split('\n')[0];
