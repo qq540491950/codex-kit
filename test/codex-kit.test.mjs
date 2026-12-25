@@ -1,0 +1,448 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { hash, roles } from '../scripts/files.mjs';
+
+const cli = fileURLToPath(new URL('../scripts/codex-kit.mjs', import.meta.url));
+const read = file => fs.readFileSync(file, 'utf8');
+const write = (file, text) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+};
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-kit-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, '业务 仓库');
+  const home = path.join(root, '用户 配置');
+  const rules = path.join(home, 'AGENTS.md');
+  const registry = path.join(home, 'codex-kit-projects.json');
+  const role = name => path.join(home, 'agents', name + '.toml');
+  fs.mkdirSync(project);
+  const env = { ...process.env, CODEX_HOME: home, CODEX_KIT_REGISTRY: registry };
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[key];
+  const options = { env, windowsHide: true, cwd: project, encoding: 'utf8' };
+  function run(code, ...args) {
+    const result = spawnSync(process.execPath, [cli, ...args], options);
+    assert.equal(result.status, code, result.stderr + result.stdout);
+    return result.stdout + result.stderr;
+  }
+  const git = (...args) => execFileSync('git', args, options);
+  return { root, project, home, rules, role, registry, git,
+    ok: (...args) => run(0, ...args), fail: (...args) => run(1, ...args) };
+}
+
+test('global lifecycle leaves cwd untouched and repeated sync does not write', t => {
+  const { project, home, rules, registry, role, ok, fail } = fixture(t);
+  const original = path.join(project, 'AGENTS.md');
+  write(original, '项目业务要求');
+  assert.match(ok('status'), /未安装/);
+  ok('install', '--dry-run');
+  fail('install', '.', '--with-hooks');
+  fail('uninstall', project);
+  fail('sync', '--all');
+  assert.ok(!fs.existsSync(home));
+  ok('install');
+  assert.match(read(rules), /全局代理协作规则/);
+  for (const name of roles) {
+    assert.ok(read(role(name)).includes('name = "' + name + '"'));
+    assert.doesNotMatch(read(role(name)), /^model\s*=/m);
+  }
+  assert.match(ok('status'), /完整且最新/);
+  assert.match(ok('sync'), /无需修改/);
+  assert.match(ok('install'), /无需修改/);
+  fs.unlinkSync(role('tester'));
+  assert.match(fail('status'), /不完整/);
+  ok('sync');
+  assert.match(ok('status'), /完整且最新/);
+  ok('uninstall', '--dry-run');
+  assert.ok(fs.existsSync(rules));
+  ok('uninstall');
+  ok('uninstall');
+  assert.ok(!fs.existsSync(rules) && !fs.existsSync(registry));
+  assert.deepEqual(fs.readdirSync(project), ['AGENTS.md']);
+  assert.equal(read(original), '项目业务要求');
+});
+
+test('round-trip personal rules, custom roles and provider config byte for byte', t => {
+  const { home, rules, role, ok } = fixture(t);
+  const config = path.join(home, 'config.toml');
+  write(config, '# keep\r\n');
+  write(role('custom'), '# personal');
+  for (const text of ['', '\uFEFF# 我的要求\r\n保留尾部空格  ', '规则\n', '无换行']) {
+    write(rules, text);
+    ok('install');
+    ok('sync');
+    assert.equal(read(rules).match(/:begin-global/g).length, 1);
+    ok('uninstall');
+    assert.equal(read(rules), text);
+  }
+  assert.equal(read(config), '# keep\r\n');
+  assert.equal(read(role('custom')), '# personal');
+});
+
+test('preflight blocks a global override, role collision or edited managed data', t => {
+  const { home, rules, role, ok, fail } = fixture(t);
+  const override = path.join(home, 'AGENTS.override.md');
+  write(override, '# own override');
+  fail('install');
+  assert.ok(!fs.existsSync(rules));
+  fs.unlinkSync(override);
+  write(role('tester'), '# custom tester');
+  fail('install');
+  assert.ok(!fs.existsSync(role('implementer')) && !fs.existsSync(rules));
+  assert.equal(read(role('tester')), '# custom tester');
+  fs.unlinkSync(role('tester'));
+  ok('install');
+  const original = read(rules);
+  write(rules, original.replace('全局代理', '我的代理'));
+  fail('sync');
+  fail('uninstall');
+  assert.ok(fs.existsSync(role('researcher')));
+  write(rules, original + original);
+  fail('install');
+  write(rules, original);
+  fs.appendFileSync(role('tester'), '# local edit');
+  fail('sync');
+  fail('uninstall');
+  assert.equal(read(rules), original);
+});
+
+const block = body => '# >>> codex-subagent-kit >>>\n' + body + '\n# <<< codex-subagent-kit <<<\n';
+const oldRole = '# codex-subagent-kit:managed version=1 template_sha256=' + hash('old') + '\n\nold\n';
+const oldOverride = '<!-- codex-subagent-kit:managed version=2 mode=template agents_scope=global roles=researcher,implementer,tester base_sha256=' +
+  hash('业务') + ' rule_sha256=' + hash('old') + ' -->\n\n' +
+  '<!-- codex-subagent-kit:begin-base source="AGENTS.md" -->\n业务\n<!-- codex-subagent-kit:end-base -->\n\n---\n\n' +
+  '<!-- codex-subagent-kit:begin-kit source="templates/AGENTS.md" -->\nold\n<!-- codex-subagent-kit:end-kit -->\n';
+
+test('cleanup removes only v1/v2 artifacts, mixed hooks and old registry, preserving global install', t => {
+  const { root, project, registry, git, ok } = fixture(t);
+  git('init', '-q');
+  const second = path.join(root, '非 Git');
+  const old = path.join(second, '.codex', 'agents', 'implementer.toml');
+  const custom = path.join(second, '.codex', 'agents', 'other.toml');
+  const base = path.join(project, 'AGENTS.md');
+  const override = path.join(project, 'AGENTS.override.md');
+  const hook = path.join(project, '.git', 'hooks', 'post-merge');
+  const owned = path.join(project, '.git', 'hooks', 'post-checkout');
+  const exclude = path.join(project, '.git', 'info', 'exclude');
+  write(override, oldOverride);
+  write(base, '业务已更新');
+  write(old, oldRole);
+  write(custom, '# custom');
+  write(hook, '#!/bin/sh\necho keep\n\n' + block('echo old') + 'echo after\n');
+  write(owned, '#!/bin/sh\n\n' + block('echo old'));
+  write(exclude, '/my-file\n\n' + block('/AGENTS.override.md'));
+  write(registry, JSON.stringify({ version: 2, projects: [{ path: project }, { path: second }] }));
+  ok('install');
+  ok('cleanup', '--all', '--dry-run');
+  assert.equal(read(override), oldOverride);
+  assert.equal(read(old), oldRole);
+  ok('cleanup', '--all');
+  assert.equal(read(hook), '#!/bin/sh\necho keep\necho after\n');
+  assert.equal(read(exclude), '/my-file\n');
+  assert.equal(read(base), '业务已更新');
+  assert.equal(read(custom), '# custom');
+  for (const file of [registry, override, owned, old]) assert.ok(!fs.existsSync(file));
+  assert.match(ok('status'), /完整且最新/);
+  assert.match(ok('cleanup', '--all'), /无需修改/);
+});
+
+test('cleanup preserves hand edits, tracked files, custom configuration and malformed hook blocks', t => {
+  const { project, git, ok, fail } = fixture(t);
+  git('init', '-q');
+  const override = path.join(project, 'AGENTS.override.md');
+  const local = path.join(project, 'AGENTS.local.md');
+  const hook = path.join(project, '.git', 'hooks', 'post-merge');
+  write(override, oldOverride + '我的改动');
+  fail('cleanup', project);
+  write(override, oldOverride);
+  write(local, '<!-- codex-subagent-kit:managed-local version=1 template_sha256=' + hash('old') + ' -->\n\nedited\n');
+  fail('cleanup', project);
+  write(local, '私有规则');
+  write(hook, '# >>> codex-subagent-kit >>>\n');
+  fail('cleanup', project);
+  assert.equal(read(override), oldOverride);
+  write(hook, 'echo custom\n');
+  git('add', '-f', '--', 'AGENTS.override.md');
+  fail('cleanup', project);
+  assert.equal(read(override), oldOverride);
+  write(override, '自定义');
+  ok('cleanup', project);
+  assert.equal(read(local), '私有规则');
+  assert.equal(read(override), '自定义');
+  assert.equal(read(hook), 'echo custom\n');
+});
+
+const templateText = (...parts) =>
+  read(fileURLToPath(new URL('../templates/' + parts.join('/'), import.meta.url))).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+const newRole = name => {
+  const body = templateText('.codex', 'agents', name + '.toml');
+  return '# codex-subagent-kit:managed version=3 role=' + name + ' template_sha256=' + hash(body) + '\n\n' + body + '\n';
+};
+const globalBlock = (body, { keep = '1', eol = '\n' } = {}) =>
+  ['<!-- codex-subagent-kit:begin-global version=3 keep=' + keep + ' template_sha256=' + hash(body) + ' -->',
+    body, '<!-- codex-subagent-kit:end-global -->', ''].join('\n').replaceAll('\n', eol);
+const oldV2Role = (name, body) =>
+  '# codex-subagent-kit:managed version=2 role=' + name + ' template_sha256=' + hash(body) + '\n\n' + body + '\n';
+
+test('global install upgrades existing v2 and v1 roles to v3 and refuses edited legacy roles', t => {
+  const { rules, role, ok, fail } = fixture(t);
+  const v1 = '# codex-subagent-kit:managed version=1 template_sha256=' + hash('旧 v1 implementer') + '\n\n旧 v1 implementer\n';
+  write(role('researcher'), oldV2Role('researcher', '旧 researcher 规则'));
+  write(role('implementer'), v1);
+  write(role('tester'), oldV2Role('tester', '旧 tester 规则'));
+  const status = fail('status');
+  assert.match(status, /researcher\.toml\s+需要同步/);
+  assert.match(status, /implementer\.toml\s+需要同步/);
+  assert.match(status, /tester\.toml\s+需要同步/);
+  ok('install', '--dry-run');
+  assert.equal(read(role('researcher')), oldV2Role('researcher', '旧 researcher 规则'));
+  assert.equal(read(role('implementer')), v1);
+  assert.ok(!fs.existsSync(rules));
+  ok('install');
+  for (const name of roles) assert.equal(read(role(name)), newRole(name));
+  assert.match(ok('status'), /完整且最新/);
+
+  fs.unlinkSync(rules);
+  write(role('researcher'), oldV2Role('researcher', '旧 researcher 规则').replace('旧 researcher 规则', '已被手动改动'));
+  assert.match(fail('install'), /角色已被修改或标记异常/);
+  assert.ok(!fs.existsSync(rules));
+  assert.equal(read(role('implementer')), newRole('implementer'));
+  assert.equal(read(role('tester')), newRole('tester'));
+});
+
+test('install replaces a stale managed block while preserving fragments, BOM and CRLF', t => {
+  const { rules, ok, fail } = fixture(t);
+  const prefix = '\uFEFF前置用户片段\r\n\r\n';
+  const suffix = '后置用户片段\r\n';
+  const oldBlock = globalBlock('旧版 v3 规则\n第二行', { eol: '\r\n' });
+  write(rules, prefix + oldBlock + suffix);
+  const before = read(rules);
+  assert.match(fail('status'), /AGENTS\.md\s+需要同步/);
+  ok('install', '--dry-run');
+  assert.equal(read(rules), before);
+  ok('install');
+  const next = read(rules);
+  assert.ok(next.startsWith(prefix));
+  assert.ok(next.endsWith(suffix));
+  assert.equal(next.match(/:begin-global/g).length, 1);
+  assert.equal(next.match(/:end-global/g).length, 1);
+  assert.ok(next.includes(globalBlock(templateText('AGENTS.md'), { keep: '1', eol: '\r\n' })));
+  assert.doesNotMatch(next.replaceAll('\r\n', ''), /\n/);
+  assert.match(ok('status'), /完整且最新/);
+  ok('uninstall');
+  assert.equal(read(rules), prefix + suffix);
+});
+
+test('personal rules appended after an installed-empty file survive reinstall and uninstall', t => {
+  const { rules, ok } = fixture(t);
+  ok('install');
+  const installed = globalBlock(templateText('AGENTS.md'), { keep: '0' });
+  assert.equal(read(rules), installed);
+  fs.appendFileSync(rules, '我的补充规则\n');
+  ok('install');
+  assert.equal(read(rules), installed + '我的补充规则\n');
+  assert.match(ok('status'), /完整且最新/);
+  ok('uninstall');
+  assert.equal(read(rules), '我的补充规则\n');
+});
+
+test('single-project cleanup updates only its registry entry and leaves other projects alone', t => {
+  const { root, project, registry, git, ok } = fixture(t);
+  git('init', '-q');
+  const second = path.join(root, '另一个 旧项目');
+  const stranger = path.join(root, '不在 清单');
+  const override = path.join(project, 'AGENTS.override.md');
+  const hook = path.join(project, '.git', 'hooks', 'post-merge');
+  const secondOverride = path.join(second, 'AGENTS.override.md');
+  const strangerOverride = path.join(stranger, 'AGENTS.override.md');
+  write(override, oldOverride);
+  write(hook, '#!/bin/sh\n' + block('echo old') + 'echo keep\n');
+  write(secondOverride, oldOverride);
+  write(strangerOverride, oldOverride);
+  write(registry, JSON.stringify({ version: 2, projects: [{ path: project }, { path: second, label: '保留' }] }, null, 2));
+  ok('cleanup', '.');
+  assert.ok(!fs.existsSync(override));
+  assert.equal(read(hook), '#!/bin/sh\necho keep\n');
+  assert.deepEqual(JSON.parse(read(registry)), { version: 2, projects: [{ path: second, label: '保留' }] });
+  assert.equal(read(secondOverride), oldOverride);
+  assert.equal(read(strangerOverride), oldOverride);
+
+  const keptRegistry = read(registry);
+  ok('cleanup', stranger);
+  assert.ok(!fs.existsSync(strangerOverride));
+  assert.equal(read(registry), keptRegistry);
+  assert.equal(read(secondOverride), oldOverride);
+  ok('cleanup', second);
+  assert.ok(!fs.existsSync(secondOverride));
+  assert.ok(!fs.existsSync(registry));
+});
+
+test('cleanup --all stops without touching any project when one entry conflicts', t => {
+  const { root, project, registry, git, ok, fail } = fixture(t);
+  git('init', '-q');
+  const second = path.join(root, '冲突 项目');
+  const override = path.join(project, 'AGENTS.override.md');
+  const role = path.join(project, '.codex', 'agents', 'tester.toml');
+  const hook = path.join(project, '.git', 'hooks', 'post-merge');
+  const conflictOverride = path.join(second, 'AGENTS.override.md');
+  write(override, oldOverride);
+  write(role, oldV2Role('tester', 'old'));
+  write(hook, '#!/bin/sh\n' + block('echo old'));
+  write(conflictOverride, oldOverride + '我的改动');
+  const entries = JSON.stringify({ version: 2, projects: [{ path: project }, { path: second }] }, null, 2) + '\n';
+  write(registry, entries);
+  const files = [override, role, hook, conflictOverride, registry];
+  const before = files.map(read);
+  assert.match(fail('cleanup', '--all'), /旧规则内容或标记已改变/);
+  for (const file of files) assert.equal(read(file), before[files.indexOf(file)]);
+  write(registry, '{ 不是 JSON');
+  assert.match(fail('cleanup', '--all'), /\[错误\]/);
+  for (const file of [override, role, hook, conflictOverride]) assert.equal(read(file), before[files.indexOf(file)]);
+  write(registry, entries);
+  write(conflictOverride, oldOverride);
+  ok('cleanup', '--all');
+  for (const file of files) assert.ok(!fs.existsSync(file));
+});
+
+test('cleanup --all skips only missing registry directories, keeps their entries and cleans the rest', t => {
+  const { root, project, registry, git, ok } = fixture(t);
+  git('init', '-q');
+  const gone = path.join(root, '外接盘 已断开', '旧项目');
+  const override = path.join(project, 'AGENTS.override.md');
+  const tone = path.join(project, '.codex', 'agents', 'tester.toml');
+  const hook = path.join(project, '.git', 'hooks', 'post-merge');
+  write(override, oldOverride);
+  write(tone, oldV2Role('tester', 'old'));
+  write(hook, '#!/bin/sh\necho keep\n\n' + block('echo old') + 'echo after\n');
+  const entries = { version: 2, projects: [{ path: gone, label: '外接盘', lastSynced: '2025-11-01' }, { path: project }] };
+  const text = JSON.stringify(entries, null, 2) + '\n';
+  write(registry, text);
+
+  const preview = ok('cleanup', '--all', '--dry-run');
+  assert.ok(preview.includes('警告') && preview.includes(gone));
+  assert.match(preview, /已检查 2 个旧项目，可访问 1 个，跳过缺失目录 1 个/);
+  assert.match(preview, /\[预览\] 删除/);
+  assert.equal(read(registry), text);
+  assert.equal(read(override), oldOverride);
+  assert.equal(read(tone), oldV2Role('tester', 'old'));
+  assert.equal(read(hook), '#!/bin/sh\necho keep\n\n' + block('echo old') + 'echo after\n');
+
+  const done = ok('cleanup', '--all');
+  assert.ok(done.includes('警告') && done.includes(gone));
+  assert.match(done, /已检查 2 个旧项目，可访问 1 个，跳过缺失目录 1 个/);
+  for (const file of [override, tone]) assert.ok(!fs.existsSync(file));
+  assert.equal(read(hook), '#!/bin/sh\necho keep\necho after\n');
+  assert.deepEqual(JSON.parse(read(registry)), { version: 2, projects: [{ path: gone, label: '外接盘', lastSynced: '2025-11-01' }] });
+
+  const afterFirst = read(registry);
+  const quiet = ok('cleanup', '--all', '--dry-run');
+  assert.match(quiet, /无需修改/);
+  assert.match(quiet, /已检查 1 个旧项目，可访问 0 个，跳过缺失目录 1 个/);
+  assert.equal(read(registry), afterFirst);
+  const again = ok('cleanup', '--all');
+  assert.match(again, /无需修改/);
+  assert.match(again, /可访问 0 个，跳过缺失目录 1 个/);
+  assert.equal(read(registry), afterFirst);
+
+  const recovered = path.join(gone, 'AGENTS.override.md');
+  write(recovered, oldOverride);
+  const back = ok('cleanup', '--all');
+  assert.match(back, /已检查 1 个旧项目，可访问 1 个，跳过缺失目录 0 个/);
+  assert.ok(!fs.existsSync(recovered));
+  assert.ok(!fs.existsSync(registry));
+});
+
+test('cleanup rejects a missing single directory and aborts --all on non-directory, link and edited entries', t => {
+  const { root, project, registry, git, ok, fail } = fixture(t);
+  git('init', '-q');
+  const gone = path.join(root, '不存在 的目录');
+  const fileEntry = path.join(root, '普通 文件');
+  const override = path.join(project, 'AGENTS.override.md');
+  write(fileEntry, 'not a directory');
+  write(override, oldOverride);
+  const entries = JSON.stringify({ version: 2, projects: [{ path: project }, { path: gone }] }, null, 2) + '\n';
+  write(registry, entries);
+
+  const missing = fail('cleanup', gone);
+  assert.match(missing, /旧项目目录不存在/);
+  assert.ok(missing.includes(gone));
+  assert.equal(missing.split('[错误]').length - 1, 1);
+  assert.equal(read(override), oldOverride);
+  assert.equal(read(registry), entries);
+
+  const badEntry = JSON.stringify({ version: 2, projects: [{ path: gone }, { path: fileEntry }, { path: project }] }, null, 2) + '\n';
+  write(registry, badEntry);
+  assert.match(fail('cleanup', '--all'), /拒绝操作链接或非目录路径/);
+  assert.equal(read(override), oldOverride);
+  assert.equal(read(registry), badEntry);
+
+  const link = path.join(root, '链接 项目');
+  try {
+    fs.symlinkSync(project, link, 'junction');
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOSYS', 'EINVAL'].includes(error.code)) throw error;
+  }
+  if (fs.existsSync(link) && fs.lstatSync(link).isSymbolicLink()) {
+    const linked = JSON.stringify({ version: 2, projects: [{ path: link }, { path: project }] }, null, 2) + '\n';
+    write(registry, linked);
+    assert.match(fail('cleanup', '--all'), /拒绝操作链接或非目录路径/);
+    assert.equal(read(override), oldOverride);
+    assert.equal(read(registry), linked);
+  }
+
+  const conflicted = JSON.stringify({ version: 2, projects: [{ path: gone }, { path: project }] }, null, 2) + '\n';
+  write(registry, conflicted);
+  write(override, oldOverride + '我的改动');
+  const conflict = fail('cleanup', '--all');
+  assert.match(conflict, /旧规则内容或标记已改变/);
+  assert.equal(read(override), oldOverride + '我的改动');
+  assert.equal(read(registry), conflicted);
+
+  write(override, oldOverride);
+  assert.match(ok('cleanup', '--all'), /已检查 2 个旧项目，可访问 1 个，跳过缺失目录 1 个/);
+  assert.ok(!fs.existsSync(override));
+  assert.deepEqual(JSON.parse(read(registry)), { version: 2, projects: [{ path: gone }] });
+  assert.ok(fs.existsSync(fileEntry));
+});
+
+test('cleanup reports an invalid registry JSON once with its path and touches nothing else', t => {
+  const { project, registry, git, ok, fail } = fixture(t);
+  git('init', '-q');
+  const override = path.join(project, 'AGENTS.override.md');
+  write(override, oldOverride);
+  const broken = '{ "version": 2, "projects": [ 未加引号 ] }';
+  write(registry, broken);
+  for (const args of [['cleanup', '--all'], ['cleanup', '--all', '--dry-run'], ['cleanup', project]]) {
+    const output = fail(...args);
+    assert.ok(output.includes(registry));
+    assert.match(output, /旧版清单不是有效的 JSON，已保留/);
+    assert.equal(output.split('[错误]').length - 1, 1);
+    assert.doesNotMatch(output, /Unexpected|SyntaxError|undefined/);
+  }
+  assert.equal(read(registry), broken);
+  assert.equal(read(override), oldOverride);
+
+  const unsupported = JSON.stringify({ version: 3, projects: [] });
+  write(registry, unsupported);
+  const rejected = fail('cleanup', '--all');
+  assert.match(rejected, /无法识别旧版清单，已保留/);
+  assert.ok(rejected.includes(registry));
+  assert.equal(read(registry), unsupported);
+
+  const emptyRegistry = JSON.stringify({ version: 2, projects: [] }) + '\n';
+  write(registry, emptyRegistry);
+  const emptyPreview = ok('cleanup', '--all', '--dry-run');
+  assert.ok(emptyPreview.includes('[预览] 删除 ' + registry));
+  assert.match(emptyPreview, /已检查 0 个旧项目，可访问 0 个，跳过缺失目录 0 个/);
+  assert.equal(read(registry), emptyRegistry);
+  assert.equal(read(override), oldOverride);
+  ok('cleanup', '--all');
+  assert.ok(!fs.existsSync(registry));
+  assert.equal(read(override), oldOverride);
+});

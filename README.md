@@ -1,177 +1,149 @@
-# Codex 主代理与子代理协作配置包
+# Codex 主代理与子代理协作配置包（全局版 v3）
 
-本目录是**配置包**，不是目标仓库，请勿直接在此目录启动 Codex。使用 `scripts/codex-kit.mjs`（Node.js 18+，零依赖）可将协作规则与 3 个职责型子代理角色（`researcher` / `implementer` / `tester`）无侵入地带入目标仓库，不修改原 `AGENTS.md`、`.gitignore` 或全局模型配置。
+本目录是配置包，可克隆到本机任意位置使用。`scripts/codex-kit.mjs`（Node.js 18+，零依赖）把协作规则与三个子代理角色写入当前用户的全局目录 `~/.codex`，可用环境变量 `CODEX_HOME` 指向其他全局目录。安装不需要指定目标项目，不会在项目目录里生成或改动文件。
+
+> 直接用提示词，见 [prompts/setup-subagent.md](prompts/setup-subagent.md)，其中第 1 节一键全局安装或更新，第 2 节按旧版项目清单清理，第 3 节全局卸载。
 
 ```text
-当前配置包/
-├── README.md                              # 使用说明
+配置包/
+├── README.md                      # 使用说明
+├── package.json                   # 可选，npm link 后注册全局命令 codex-kit
 ├── docs/
-│   ├── guide.md                           # 图文使用手册（CC Switch 聚合配置、检查与无痕清理）
-│   └── images/                            # 脱敏后的 CC Switch 界面截图
-├── package.json                           # 注册全局命令 codex-kit（npm link）
+│   ├── guide.md                   # 图文手册（CC Switch 可选配置、验证、旧版清理、卸载）
+│   └── images/                    # 脱敏后的 CC Switch 界面截图
 ├── prompts/
-│   └── setup-subagent.md                  # 团队通用提示词（自动拉取安装/同步 + 已安装目录无痕清理）
-├── scripts/codex-kit.mjs                  # 管理脚本（install / sync / status / list / uninstall / agents）
-└── templates/
-    ├── AGENTS.md                          # 主/子代理协作规则模板（含非编码免触发、S/M/L分级、串并行规则）
-    └── .codex/agents/
-        ├── researcher.toml                # 只读调研与排查子代理（sandbox_mode = "read-only"）
-        ├── implementer.toml               # 开发实现与修复子代理
-        └── tester.toml                    # 独立测试与回归验证子代理（不改业务源码）
+│   └── setup-subagent.md          # 提示词（第1节一键全局安装或更新，第2节按旧版项目清单清理，第3节全局卸载）
+├── scripts/
+│   ├── codex-kit.mjs              # 命令入口
+│   ├── files.mjs                  # 托管文件校验与原子写入
+│   └── legacy.mjs                 # v1/v2 旧项目清理
+├── templates/
+│   ├── AGENTS.md                  # 全局协作规则模板
+│   └── .codex/agents/
+│       ├── researcher.toml        # 只读调研子代理
+│       ├── implementer.toml       # 实现与修复子代理
+│       └── tester.toml            # 独立测试子代理
+└── test/
+    └── codex-kit.test.mjs         # node --test 回归测试
 ```
 
-## 工作原理
+## 写入内容与边界
 
-Codex 在同一目录按 `AGENTS.override.md` → `AGENTS.md` 顺序**只加载第一个非空文件**，并同时加载用户全局 `~/.codex/agents/*.toml` 与项目级 `.codex/agents/*.toml`。本配置包默认采用 **「全局角色 + 项目级隐藏规则」** 的最低侵入方案，兼顾 Codex Desktop / IDE / CLI（对 Unity、C/C++ 等目录敏感仓库友好）：
+`install` 只改动当前用户全局目录里的两类内容。
 
-- **角色默认装全局（目标仓库零 `.codex/` 污染）**：默认将 `researcher.toml`、`implementer.toml`、`tester.toml` 写入 `~/.codex/agents/`（可通过 `CODEX_HOME` 覆盖）。全局角色只是“待命工具箱”，**不会强迫未配置项目或非编码会话走子代理流程**；如需单项目隔离也可传入 `--agents-scope project` 写入目标仓库 `.codex/agents/`。
-- **不改原文件，自动共存**：原 `AGENTS.md` 与 `.gitignore` 保持零改动；若目标仓库已有 `AGENTS.md`，脚本将「原 `AGENTS.md` + 本套协作规则」合成为 `AGENTS.override.md`，否则直接由协作规则生成。
-- **Git 零污染**：将 `AGENTS.override.md`（及可选 `AGENTS.local.md`、`--agents-scope project` 时的 `.codex/agents/*.toml`）写入目标仓库的 `.git/info/exclude`（兼容普通仓库、Worktree 与 Monorepo 子目录）。
-- **旧版自动迁移**：此前用 v1 安装过项目内 `.codex/agents/implementer.toml` 的老项目，执行 `sync`（默认 `global` 作用域）时会自动把旧托管角色从目标项目迁到全局并清理空 `.codex/` 目录。
-- **可选自动同步**：加 `--with-hooks` 会在本机 `.git/hooks/` 挂载只读事后钩子（`post-merge` / `post-checkout` / `post-rewrite`），`git pull`、切分支或 `rebase` 后静默自动 `sync`，不影响提交历史与线性提交。
+| 位置 | 内容 | 说明 |
+| --- | --- | --- |
+| `$CODEX_HOME/AGENTS.md`（默认 `~/.codex/AGENTS.md`） | 带 `codex-subagent-kit:begin-global` 与 `end-global` 标记的规则块 | 只增删这个托管块。文件里原有的个人全局指引、BOM、换行风格与尾部空白原样保留。卸载只删除托管块，块外内容（含安装后新增的个人内容）都保留，只有文件原本不存在且删块后为空时才删除该文件 |
+| `$CODEX_HOME/agents/researcher.toml`、`implementer.toml`、`tester.toml` | 三个角色定义 | 首行带 `# codex-subagent-kit:managed` 标记，不写 `model` 字段，模型由 Codex 默认设置或 CC Switch 聚合决定 |
 
-## 操作顺序
+`install`、`sync`、`status`、`uninstall` 只读写当前用户全局目录，不访问任何项目。只有旧版迁移用的 `cleanup` 会进入旧项目目录，属于日常全局操作的例外。日常命令不会触碰 `config.toml`、供应商与模型配置、自定义角色文件、项目目录，以及项目里的 `AGENTS.md`、`AGENTS.override.md`、`.gitignore` 和 Git Hook。v3 不安装 Hook，也不生成项目清单。
 
-1. 在 CC Switch 的 Codex 聚合页选定主代理供应商（强模型，负责方案、契约与亲自 Code Review）并设为默认（完整界面截图与开关核对见 [图文使用手册](docs/guide.md)）；将子代理模型（低费用/高速模型）加入聚合，设置模型与推理强度（或默认），开启**“聚合模式下子 agent 用经典工具”**并按提示重启 Codex。
-2. （首次在本机注册全局命令）在本配置包根目录执行一次 `npm link`（如不再需要可用 `npm unlink -g codex-subagent-kit` 解除；不 link 也可直接运行 `node scripts/codex-kit.mjs ...`）：
+安装后各项目继续按各自指引工作。全局规则写明项目及子目录的适用指引优先，业务范围、代码风格、验证方法和 Git 交付要求仍以项目为准。纯问答、代码解释、方案讨论这类非编码对话由主代理直接回答，不拉起子代理。
+
+`$CODEX_HOME/AGENTS.override.md` 非空时会遮蔽同目录的 `AGENTS.md`。`install` 与 `sync` 遇到非空 override 或 `agents/` 下的同名非托管角色（例如你自写的 `tester.toml`）会在改动任何文件前整体中止，并保留这些文件。`uninstall` 不被这两类情况阻止，会原样保留它们并卸载托管内容。被手工改动过的托管块和角色文件会阻止 `install`、`sync` 与 `uninstall`，脚本保留现场并报错。
+
+## 快速开始
+
+1. 准备 Node.js 18+，把配置包克隆到本机任意位置，例如 `git clone https://github.com/qq540491950/codex-kit.git ~/.codex/codex-kit-repo`（提示词默认使用这个路径）。想用 `codex-kit` 短命令，可在配置包目录执行一次 `npm link`，否则直接用 `node` 运行脚本。
+2. 先确认命令集、预览改动并安装，装完再看一次状态。
 
 ```bash
-npm link
+# 先确认命令集是 v3，再预览、安装并复核状态
+node scripts/codex-kit.mjs --help
+node scripts/codex-kit.mjs install --dry-run
+node scripts/codex-kit.mjs install
+node scripts/codex-kit.mjs status
 ```
 
-3. 在任意目录（或直接进入目标仓库根目录用 `.`）将配置带入目标仓库（推荐先加 `--dry-run` 预览）：
+`--help` 首行应显示 `codex-kit v3`，帮助里只有 `install` / `sync` / `status` / `uninstall` / `cleanup`。如果显示的是 `install <目录>` 这类带项目路径的旧用法，说明本地是旧版，先更新配置包再执行。
 
-```bash
-# 默认推荐：角色装全局 ~/.codex/agents/，项目仅生成隐藏的 AGENTS.override.md 并挂载自动同步 Hook
-codex-kit install . --with-hooks
-# 或指定任意目录路径
-codex-kit install "<目标仓库路径>" --with-hooks
+3. 新开一个 Codex 会话，发送下方验证提示词确认规则与角色生效。
+4. 使用 CC Switch 聚合模式让子代理走低费用模型是可选步骤，截图与设置项见 [图文手册](docs/guide.md)。
 
-# 可选：若希望角色只放在当前目标项目的 .codex/agents/ 下
-codex-kit install . --agents-scope project --with-hooks
+想让 Agent 代劳，直接复制 [prompts/setup-subagent.md](prompts/setup-subagent.md) 第 1 节提示词（一键全局安装或更新）。它会自动克隆或更新配置包，先 `--dry-run` 预览再执行，最后核对状态。
 
-# 可选：额外保留可单项目微调的 AGENTS.local.md
-codex-kit install . --with-local --with-hooks
-
-# 可选：单独管理全局角色目录（~/.codex/agents/）
-codex-kit agents status
-codex-kit agents install
-codex-kit agents uninstall
-```
-
-   > 如需提交给团队共享，可手动将 `templates/AGENTS.md` 合并进目标仓库的 `AGENTS.md`，并复制 `templates/.codex/agents/*.toml`。
-
-4. 在 Codex Desktop / IDE 中打开目标仓库（或新开会话），确认主/子代理模型与 `researcher` / `implementer` / `tester` 角色生效。
-5. 先发下方**验证提示词**确认上下文隔离与角色可见，再按日常需求或**任务提示词**执行开发闭环。
-
-## 让 Agent 自动拉取并配置 / 清理（免手动敲命令，团队通用）
-
-团队成员只要能访问 GitHub 仓库（`https://github.com/qq540491950/codex-kit.git`，公开仓库免密拉取，无需配置 SSH 密钥），就不需要手动克隆、无需安装 Skill、也无需 `npm link`。直接复制 [`prompts/setup-subagent.md`](prompts/setup-subagent.md) 中的提示词，按需填写目标项目路径发给任意能执行终端命令的 Agent（Codex、Claude Code、Cursor 等），Agent 会自动完成全流程：
-
-- **安装 / 同步 / 状态检查提示词**：自动克隆或 `git pull --ff-only` 更新本机 `~/.codex/codex-kit-repo`，先 `--dry-run` 预览再执行，随后自动校验 3 个角色 `.toml`、32 KiB 体积上限与 `git status --porcelain` 洁净度。
-- **已安装目标目录无痕清理提示词**：位于 [`prompts/setup-subagent.md`](prompts/setup-subagent.md) 第 2 节，安全清理目标仓库内旧版或当前版本的托管文件、空 `.codex/` 目录、本地 Hook 块和 `.git/info/exclude` 块，默认保留全局角色与用户原有文件。
-
-常用 `执行动作` 示例（填在安装提示词第二行）：
-
-- `install --with-hooks` — 默认推荐，全局安装 3 角色 + 项目无侵入规则 + 本地自动同步 Hook
-- `install --agents-scope project --with-hooks` — 将 3 角色改为安装在目标项目 `.codex/agents/`
-- `install --with-local --with-hooks` — 额外生成可单项目微调的 `AGENTS.local.md`
-- `sync` / `sync --all` — 同步当前项目（含旧版 v1 自动迁移）或批量同步本机清单全部项目
-- `status` / `status --all` / `list` — 只读检查全局角色、项目状态与本机清单
-- `agents install` / `agents status` / `agents uninstall` — 单独管理全局 `~/.codex/agents/` 托管角色
-- `uninstall` — 预览并无痕卸载当前目标项目托管配置（不删除全局角色）
-
-> 目标目录不是 Git 仓库时同样可以正常安装（会自动跳过 `.git/info/exclude` 与 Hook，本机仍需安装 Git 用于拉取配置包）。首次在目标项目安装或更新规则/角色后，需在该项目重新打开或新开 Codex 会话使其生效。
-
-## 脚本用法
+## 命令
 
 | 命令 | 作用 |
-| :--- | :--- |
-| `install <目录>` | 合成 `AGENTS.override.md`、安装 3 个角色（默认全局 `~/.codex/agents/`）、配置 `.git/info/exclude` 并登记清单 |
-| `sync <目录 \| --all>` | 同步单个项目（含 v1 项目级角色自动迁移至全局），或加 `--all` 批量同步全部已记录项目 |
-| `status <目录 \| --all>` | 检查单个项目或全部已记录项目的规则同步、角色状态、文件体积（32 KiB 上限）、Git 忽略、Hook 与 tracked 状态 |
-| `list [--prune]` | 列出全局角色摘要与本机清单中所有已安装项目；加 `--prune` 清理已删除或已卸载的失效条目 |
-| `uninstall <目录>` | 无痕删除目标项目受托管规则、项目级托管角色、空 `.codex` 目录、本地 Hook 块、`.git/info/exclude` 块并移出清单（保留全局角色） |
-| `agents <install\|sync\|status\|uninstall>` | 单独管理用户全局目录（`~/.codex/agents/`）中的托管角色，不触碰用户自定义角色 |
+| --- | --- |
+| `install [--dry-run]` | 写入或更新全局规则托管块与三个角色 |
+| `sync [--dry-run]` | 与 `install` 相同的同步逻辑，补齐缺失或被删掉的文件。只使用当前本地模板，不拉取远端 |
+| `status` | 只读核对，输出逐项状态、体积提示和旧版清单提示 |
+| `uninstall [--dry-run]` | 只移除本工具托管的全局内容，只删 `AGENTS.md` 里的托管块，块外内容保留 |
+| `cleanup --all [--dry-run]` | 仅用于旧版迁移，按 v1/v2 旧清单清理清单内各项目的旧配置。目录不存在时跳过并保留该条记录 |
+| `cleanup <目录> [--dry-run]` | 仅用于旧版迁移，按目录清理未登记在旧清单里的旧安装，不用于卸载 v3 全局配置 |
 
-常用选项（完整列表见 `codex-kit --help`）：
+环境变量 `CODEX_HOME` 指定全局目录，默认 `~/.codex`。`CODEX_KIT_REGISTRY` 指定旧版项目清单路径，默认 `$CODEX_HOME/codex-kit-projects.json`，只有 v1/v2 会生成该清单。
 
-- `--agents-scope <global|project>`：角色安装作用域，默认 `global`（`~/.codex/agents/`）；传 `project` 时写入目标仓库 `.codex/agents/` 并加入 `.git/info/exclude`。
-- `--roles <list>`：按需指定角色子集（逗号分隔，默认 `researcher,implementer,tester`）。
-- `--all` / `--prune`：本机项目清单默认保存在 `~/.codex/codex-kit-projects.json`（支持 `CODEX_HOME` 与 `CODEX_KIT_REGISTRY` 覆盖）。
-- `--with-hooks`：挂载/刷新本地自动同步 Hook（检测到自定义 `core.hooksPath` 如 Husky/lefthook 时自动跳过；已有 `sh`/`bash` Hook 仅追加标记块，卸载时保留原逻辑；非 shell Hook 跳过）。
-- `--with-local` / `--update-local` / `--keep-local`：在目标项目保留可独立微调的 `AGENTS.local.md`，普通 `sync` 不覆盖定制，`uninstall` 默认保护已修改文件。
-- `--dry-run`：仅预览不落盘；`--no-exclude`：跳过写入 `.git/info/exclude`。
-- `--force`：覆盖非托管冲突文件（自动先生成 `.bak.<时间戳>` 备份），或强制写入/删除已被 Git 跟踪的文件。
+`status` 的全局结论有“已安装（完整且最新）”“不完整或需要同步”“未安装”三种，出现同名非托管角色或被改动的托管文件时，脚本会保留现场并提示或报错，处理办法见手册的异常速查。
 
-> **安全保护**：若目标文件已被该仓库 Git 跟踪（tracked），默认拒绝写入/删除以防污染 `git diff`；合并后超过 Codex 默认 32 KiB 上限会发出告警。个人也可在全局忽略文件（`git config --global core.excludesFile`）中加入 `AGENTS.override.md` 与 `AGENTS.local.md` 作为兜底。
+## 旧版 v1/v2 项目清理
 
-> **非 Git 目录支持** — 目标目录不是 Git 仓库时，`install`、`sync`、`status`、`uninstall` 均可正常执行。脚本会自动跳过 `.git/info/exclude`、本地 Hook 挂载与已跟踪文件检查。后续若在该目录执行了 `git init`，请补跑一次 `sync --with-hooks` 自动补齐本地忽略块和 Hook。
+v1/v2 曾把角色或规则写进项目目录。升级到 v3 只需更新配置包并执行 `install` 写入全局，旧项目残留用清理命令处理。
 
-## 协作原则速览
+```bash
+# 先预览旧清单内的全部项目
+node scripts/codex-kit.mjs cleanup --all --dry-run
+# 确认无误后执行
+node scripts/codex-kit.mjs cleanup --all
 
-规则面向“**强主代理 + 低费用子代理**”的多技术栈团队（详见 `templates/AGENTS.md` 与 `templates/.codex/agents/*.toml`），不绑定具体模型：
-
-- **非编码免触发**：纯概念问答、代码解释、方案讨论、文档构思等非改动类对话由主代理直接回答，不拉起子代理，不输出验收/提交模板。
-- **职责分工（1 主 + 3 子）**：
-  - **主代理**：需求与方案拆解、定义跨端/跨模块接口契约、派单协调、**亲自审阅 diff（承担 Code Review 终审）**、判定验收与用户明确授权后的 Git 提交；研发改动中不直接修改项目文件。
-  - **`researcher`（只读调研，`sandbox_mode = "read-only"`）**：大仓库摸底、调用链追踪、跨栈影响分析与日志排错，只返回精炼摘要与 `文件:行号` 证据，保护主代理上下文。
-  - **`implementer`（开发实现）**：按派单范围实现、修复并基础自检，支持互斥模块并行。
-  - **`tester`（独立测试）**：仅在允许的测试路径内补充边界/异常/回归用例并实跑验证，**不修改业务源码**，发现业务缺陷直接回报证据。
-- **S / M / L 分级控 Token**：
-  - **S 级（1–2 文件、低风险）**：仅派 1 个 `implementer` → 主代理审 diff 收口（跳过 `researcher` 与 `tester`）；
-  - **M 级（常规/跨前后端）**：定契约 → 互斥模块并行 `implementer` → 按需 `tester` 独立验测 → 主代理终审；
-  - **L 级（C/C++ 底层、Unity 核心、大重构、复杂 Bug）**：`researcher` 摸底 → 分波次 `implementer` → `tester` 回归验证 → 主代理终审。
-- **串行与并行**：存在契约依赖、文件重叠或共享构建/资产锁（如 Unity 资产与编辑器构建、共享 CMake build 目录）时强制串行；只读调研、互斥模块实现优先同轮并行（建议 `max_threads = 3~4`），完成后及时关闭释放并发额度。
-- **Git 边界**：默认不自动暂存、提交或推送，不改动原有暂存区；仅当用户明确要求提交/推送且验收通过、范围清楚时，由**主代理直接执行**，所有子代理均不执行 Git 写操作。
-
-## 提示词模板
-
-### 1. 验证提示词（新会话首次检查隔离与三角色）
-
-```text
-请按项目的上下文规则，新建一个独立上下文的 researcher 子代理，让它只读根目录生效的代理指引（优先 AGENTS.override.md，否则 AGENTS.md），用不超过 5 行摘要说明：1）谁负责最终验收与 Code Review；2）S 级任务需要拉起哪些子代理；3）纯问答非编码任务是否拉起子代理。同时请主代理确认当前可用角色包含 researcher、implementer、tester，并报告实际派单参数。全程不修改文件，不执行 Git 写操作。
+# 仅当旧安装没有登记在清单里（或清单已丢失）时，进入旧项目根目录单独清理
+cd "<旧项目目录>"
+node ~/.codex/codex-kit-repo/scripts/codex-kit.mjs cleanup . --dry-run
+node ~/.codex/codex-kit-repo/scripts/codex-kit.mjs cleanup .
 ```
 
-### 2. 每次任务提示词
+配置包不在 `~/.codex/codex-kit-repo` 时把脚本路径换成实际位置。`sync` 只使用当前本地模板，需要新版模板时先更新配置包。
+
+清理只删除带 v1/v2 托管标记且校验通过的文件、由此变空的 `.codex` 目录、`.git/info/exclude` 与 `post-merge`、`post-checkout`、`post-rewrite` 中的旧标记块，并同步更新旧清单。涉及的文件有项目内 `AGENTS.override.md`、`AGENTS.local.md` 与 `.codex/agents/*.toml`。手写文件、非托管角色、Hook 里的其他逻辑、项目 `AGENTS.md` 与 `.gitignore` 都会保留。遇到文件已被 Git 跟踪、标记块残缺或内容与旧哈希不符时，脚本停止并保留原状。
+
+`cleanup --all` 批量清理时，清单里确实不存在的目录（例如位于当前未接入的外接盘）会被跳过并给出警告，脚本继续清理其他项目，同时保留这条清单记录，所以一次批量清理后旧清单不一定为空。单独清理时 `cleanup .` 或 `cleanup <目录>` 指向不存在的路径仍会直接报错。
+
+清理不会处理项目里手写的 Git 规则，也不会动单独安装的技能，例如 `.agents/rules/git.md`、`.agents/skills/git-commit/SKILL.md`、`.agents/skills/git-push/SKILL.md`。需要一并清理时，先逐项列出候选并取得用户明确授权，再只处理指定条目，业务规则与提交边界保持不变。
+
+也可以复制 [prompts/setup-subagent.md](prompts/setup-subagent.md) 第 2 节提示词（按旧版项目清单清理）让 Agent 预览并清理。
+
+## 提示词示例
+
+### 新会话验证
+
+```text
+请按当前生效的上下文规则，新建一个独立上下文的 researcher 子代理，让它只读全局规则与当前项目根目录的代理指引，用不超过 5 行摘要说明 1）谁负责最终验收与 Code Review，2）S 级任务需要拉起哪些子代理，3）纯问答这类非编码任务是否拉起子代理。同时请主代理确认当前可用角色包含 researcher、implementer、tester，并报告实际派单参数。全程不修改文件，不执行 Git 写操作。
+```
+
+### 每次任务
 
 ```text
 任务：<目标与期望结果>
-
-你是主代理，按当前项目生效的代理指引（AGENTS.override.md / AGENTS.md）先判定任务是否属于研发改动任务及任务分级（S/M/L）：
-- 非编码/非改动咨询直接回答，不拉起子代理；
-- 研发改动任务由你负责方案拆解、契约定义、派单协调、亲自审阅实际 diff（Code Review 终审）与最终验收，不直接创建、修改或删除项目文件，也不自行接管实现、修复或会改动项目文件的验证。请完成派单、审核、返工和验证闭环，不要只给计划。
-
-允许修改：<路径/范围>
-排除范围：<路径/行为>
 验收标准：<可观察条件>
 验证方法：<拟运行检查与所需证据>
 必要背景：<脱离主会话也能理解的上下文>
 
-先检查项目指引、相关代码、当前分支和 git status，保护已有未提交改动，不因无关改动停止安全范围内的独立工作。检查后说明简短计划（含 S/M/L 分级）、允许修改范围、排除范围、验收标准及验证方法。
-
-按分级与成本规则派单：
-- S 级（1–2 文件、低风险）直接派 1 个 implementer 实现与自检，跳过 researcher 与 tester；
-- M/L 级按需先派只读 researcher 摸底（仅回传精炼摘要与 文件:行号 证据），再由你定契约、派 implementer 实现（互不依赖且路径互斥时同轮并行；涉及共享文件、先后依赖或 Unity/CMake 等强构建锁时串行），需要独立验证时派 tester（仅改测试路径，不改业务源码）补测并实跑。
-- 派单默认独立上下文，按当前接口实际可用字段二选一显式设置 fork_context: false 或 fork_turns: "none"，不同时传入，也不传接口不支持的字段。返工优先复用原子代理以命中缓存；连续未收敛、跑偏或上下文膨胀时关闭并新开独立子代理。完成后及时关闭不再复用的子代理以释放并发额度。
-
-子代理完成后由你亲自审阅实际 diff 与新增文件，执行必要的只读验证；会改动项目文件的测试、构建、格式化或生成交由 implementer / tester 执行并审核证据。发现明确缺陷或验证失败时，汇总具体证据一次性派单返工，再审核与验证。仅在范围冲突无法安全处理、缺失必要用户决策或遇到真实技术阻塞时报告具体阻塞。
-
-日常实现、测试、修复和验收不得自动暂存、提交或推送，也不得修改用户原有暂存状态，未获提交指令时保留工作区修改。验收结论、“可以提交”的判断或“具备人工提交条件”的说明均不构成 Git 操作授权。仅当用户明确要求提交或推送，且必要验证审核通过、范围清楚时，由主代理直接执行限定暂存、本地提交或推送（不再为此拉起子代理）；所有子代理均不执行 git add、git commit 或 git push。部署及其他外部写操作仍需用户另行明确授权。
-
-最终报告验收通过、未通过或受阻结论，列出实际验证结果、审查与返工情况、遗留风险与最终工作区状态。尚未提交时，明确回答“是否具备人工提交条件”及依据，建议提交路径仅包含本次任务相关改动；必要验证未通过、未运行或受阻时不得宣称可以提交，应说明尚不能确认及缺失证据。已按用户明确要求提交时，核对实际提交范围、分支、提交哈希和工作区状态后汇报。只报告实际观察到的结果。
+你是主代理，遵守全局协作规则与当前项目的指引。先判断是否属于研发改动任务并定级（S/M/L），非编码咨询直接回答。研发改动由你完成拆解、契约、派单、亲自审阅实际 diff 与最终验收的整个闭环，不要只给计划。
 ```
 
-## 常见问题排查
+## 协作规则速览
 
-- **子代理模型不对 / 跨供应商读取失败**：检查 CC Switch 聚合配置中的主/子模型及“经典子代理工具”开关（MultiAgentV2 在跨模型/跨供应商时存在加密载荷不兼容），重启 Codex 并新开会话。
-- **`researcher` / `implementer` / `tester` 不可用**：运行 `codex-kit status "<目标目录>"` 或 `codex-kit agents status` 确认角色文件已写入全局 `~/.codex/agents/`（或项目 `.codex/agents/`），重启或新开会话。
-- **原 `AGENTS.md` 更新后未生效**：未装 Hook（或仓库配置了 `core.hooksPath`）时执行 `sync`；已装 Hook 则直接新开 Codex 会话加载。
-- **旧版 v1 项目如何升级**：在老项目上直接运行 `codex-kit sync "<目标目录>"`，脚本会自动把项目内旧托管的 `.codex/agents/implementer.toml` 迁至全局 3 角色并清理空 `.codex/` 目录（若仍想保留项目级角色，加 `--agents-scope project`）。
-- **脚本提示文件已被 Git 跟踪而中止**：说明历史提交中包含了 `AGENTS.override.md` 等文件，建议移出跟踪并加入 `.gitignore`，或确认接受 diff 后加 `--force`。
-- **尾部规则被截断**：`AGENTS.override.md` 超 32 KiB 时，在 `~/.codex/config.toml` 调大 `project_doc_max_bytes = 65536` 并重启 Codex。
-- **无法并行（只能开 1 个子代理）**：检查 `~/.codex/config.toml` 中 `[agents]` 的 `max_threads` 是否为 `1`（建议改为 `3` 或 `4`，并确认 CC Switch 未覆盖该值）；同时注意已完成但未关闭的子代理也会占用并发额度，修改配置后重启 Codex。
-- **上下文隔离与缓存**：核对派单实际参数是否隔离父会话；主/子代理各自维护提示词缓存，返工复用原子代理可命中子代理自身缓存。
+规则全文在 [templates/AGENTS.md](templates/AGENTS.md)，角色定义在 `templates/.codex/agents/`。
+
+- 主代理负责需求拆解、接口契约、派单协调、亲自审阅实际 diff 与最终验收，研发改动中不直接创建、修改或删除项目文件。
+- `researcher` 只读调研，返回精炼摘要与 `文件:行号` 证据。
+- `implementer` 在派单范围内实现、修复并做基础自检，修改路径互斥的模块可并行。
+- `tester` 只在允许的测试路径补测并实跑验证，不修改业务源码。
+- S 级（1–2 个文件、低风险）直接派 1 个 `implementer`，主代理审 diff 收口。
+- M 级（多文件、跨模块、一般缺陷）按需先派 `researcher`，定契约后并行或串行派 `implementer`，需要独立验证时派 `tester`。
+- L 级（C/C++ 底层、Unity 核心、大重构、复杂疑难）先摸底再分波次实现，派 `tester` 回归，主代理深度审 diff。
+- 存在接口先后依赖、修改路径重叠或共享构建锁（如 Unity 资产与编辑器构建、共享 CMake build 目录）时串行。只读调研与互斥实现优先同轮并行，完成后及时关闭子代理。派单默认独立上下文，按当前接口实际可用字段二选一显式设置 `fork_context: false` 或 `fork_turns: "none"`。
+- 默认不暂存、不提交、不推送，也不修改用户原有暂存状态。仅在用户明确要求提交或推送且必要验证通过后，由主代理执行 Git 写操作，子代理不执行 `git add`、`git commit`、`git push`。
+
+## 常见问题
+
+- **找不到 `researcher` / `implementer` / `tester`**。运行 `node scripts/codex-kit.mjs status` 查看三个角色是否“已托管且最新”，缺失时执行 `sync`，然后新开会话。
+- **全局规则没有生效**。确认运行环境的 `CODEX_HOME`，检查是否存在非空的 `AGENTS.override.md`（脚本会中止并提示），处理后新开会话。全局 `AGENTS.md` 超过 32 KiB 时脚本也会给出提示。
+- **子代理报错、收不到派单内容，或费用走了主模型**。核对手册里的 CC Switch 聚合设置，按需开启“聚合模式下子 agent 用经典工具”并重启 Codex，之后新开会话确认。
+- **只能同时跑一个子代理**。检查 `~/.codex/config.toml` 中 `[agents]` 的 `max_threads`，建议设为 3 或 4，修改后重启 Codex。
+- **旧项目里还有 `.codex/agents/implementer.toml`**。先预览再执行 `cleanup --all`，未登记在清单里的旧项目，进入其根目录用 `cleanup .`。
+- **脚本报错说某个文件被改动或冲突**。这是保护机制，脚本不会覆盖该文件。按报错核对对应文件后再决定后续操作。
 
 ## 官方参考
 
