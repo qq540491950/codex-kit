@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { Plan, hash, normalize, read } from './files.mjs';
 
 const templateFile = fileURLToPath(new URL('../templates/codex-kit-guard.cjs', import.meta.url));
+const parserFile = fileURLToPath(new URL('./vendor/smol-toml/dist/index.cjs', import.meta.url));
+const parserMarker = '/* __CODEX_KIT_TOML__ */';
 const SCRIPT_NAME = 'codex-kit-guard.cjs';
 const HOOKS_NAME = 'hooks.json';
 const STATE_NAME = 'codex-kit-guard.state.json';
@@ -118,15 +120,19 @@ function collectManaged(root, file) {
 
 function readTemplate() {
   const body = normalize(read(templateFile) ?? '').trim();
-  if (!body || !body.includes('/* __CODEX_KIT_GUARD_CONFIG__ */ null')) {
+  if (!body.includes(parserMarker) || !body.includes('/* __CODEX_KIT_GUARD_CONFIG__ */ null')) {
     throw new Error('模型守卫模板缺失或异常 ' + templateFile);
   }
   return body;
 }
 
-function renderScript(template, model) {
-  const config = { version: 3, model, alerts: ALERTS_NAME, maxAlertBytes: MAX_ALERTS };
-  const body = template.replace('/* __CODEX_KIT_GUARD_CONFIG__ */ null', () => JSON.stringify(config));
+function renderScript(template) {
+  // Keep the installed Hook self-contained, including the parser's BSD license.
+  const parser = normalize(read(parserFile) ?? '').trim();
+  if (!parser) throw new Error('TOML 解析器缺失或为空 ' + parserFile);
+  const config = { version: 3, alerts: ALERTS_NAME, maxAlertBytes: MAX_ALERTS };
+  const body = template.replace('/* __CODEX_KIT_GUARD_CONFIG__ */ null', () => JSON.stringify(config))
+    .replace(parserMarker, () => parser);
   return `// codex-subagent-kit:managed version=3 kind=guard sha256=${hash(body)}\n\n${body}\n`;
 }
 
@@ -263,10 +269,9 @@ function removeManaged(root, byEvent, meta) {
 
 const isEmptyRoot = value => isObject(value) && Object.keys(value).length === 0;
 
-export function planGuard({ home, plan = new Plan(), remove = false, status = false, model = null } = {}) {
+export function planGuard({ home, plan = new Plan(), remove = false, status = false } = {}) {
   if (typeof home !== 'string' || !home.trim()) throw new Error('缺少 CODEX_HOME');
   const dir = path.resolve(home);
-  const targetModel = typeof model === 'string' && model.trim() ? model.trim() : null;
   const hooksFile = path.join(dir, HOOKS_NAME);
   const scriptFile = path.join(dir, SCRIPT_NAME);
   const stateFile = path.join(dir, STATE_NAME);
@@ -294,7 +299,7 @@ export function planGuard({ home, plan = new Plan(), remove = false, status = fa
 
   if (!remove) {
     const template = readTemplate();
-    nextScript = renderScript(template, targetModel);
+    nextScript = renderScript(template);
     const desired = mergeInstall(parsed.root, byEvent, hookCommand(scriptFile));
     nextHooks = sameJson(parsed.root, desired) ? hooksRaw : serialize(desired, parsed.style);
     let meta;
@@ -318,7 +323,7 @@ export function planGuard({ home, plan = new Plan(), remove = false, status = fa
   }
 
   if (status) {
-    console.log(`模型守卫（默认模型：${targetModel === null ? '未配置' : '已配置'}）`);
+    console.log('模型守卫');
     const hookState = !records.length
       ? '未安装'
       : records.length === EVENTS.length

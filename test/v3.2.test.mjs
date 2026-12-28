@@ -45,7 +45,7 @@ function assertNoPython(env, cwd) {
 }
 
 function fixture(t, { withoutPython = false } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-kit-v32-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-kit-v33-'));
   const project = path.join(root, '业务 仓库');
   const home = path.join(root, '用户 配置');
   const config = path.join(home, 'config.toml');
@@ -97,17 +97,14 @@ function managedBody(text, expectedRole) {
   return body;
 }
 
-function settingLines(body, key) {
-  return body.split('\n').filter(line => new RegExp('^' + key + '\\s*=').test(line));
+function assertInherited(f) {
+  for (const role of roles) {
+    const body = managedBody(read(f.role(role)), role);
+    assert.doesNotMatch(body, /^\s*(?:model|model_reasoning_effort)\s*=/m);
+  }
 }
 
-function assertRoleSettings(home, role, model, reasoning) {
-  const body = managedBody(read(path.join(home, 'agents', role + '.toml')), role);
-  assert.deepEqual(settingLines(body, 'model'), model === null ? [] : ['model = ' + JSON.stringify(model)]);
-  assert.deepEqual(settingLines(body, 'model_reasoning_effort'), reasoning === null ? [] : ['model_reasoning_effort = ' + JSON.stringify(reasoning)]);
-}
-
-test('v3.2 reads only [agents] defaults, preserves $& literally and hashes rendered role bodies', t => {
+test('v3.3 inherits [agents] defaults, preserves $& literally and hashes only role templates', t => {
   const f = fixture(t);
   const model = 'vendor/gpt-$&-codex';
   const reasoning = '任意 推理 $&-custom';
@@ -130,9 +127,10 @@ test('v3.2 reads only [agents] defaults, preserves $& literally and hashes rende
 
   const output = f.ok('install');
   assert.doesNotMatch(output, /\[错误\]/);
-  for (const role of roles) assertRoleSettings(f.home, role, model, reasoning);
+  assertInherited(f);
   for (const role of roles) assert.doesNotMatch(read(f.role(role)), /decoy|profile-main|top-level-main/);
   assert.equal(read(f.config), configText);
+  for (const value of [model, reasoning]) assert.ok(!read(f.guard).includes(value));
   assert.match(f.ok('status'), /完整且最新/);
 
   const installed = f.snapshot();
@@ -147,42 +145,44 @@ test('v3.2 reads only [agents] defaults, preserves $& literally and hashes rende
   assert.match(f.ok('status'), /完整且最新/);
   assert.match(f.ok('sync'), /无需修改/);
   assert.deepEqual(f.snapshot(), withDecoys);
-  for (const role of roles) assertRoleSettings(f.home, role, model, reasoning);
+  assertInherited(f);
   assertHookAllowed(f, preToolUse('spawn_agent', { model }));
   assertHookDenied(f, preToolUse('spawn_agent', { model: 'some-other-model' }));
 });
 
-test('changing [agents] defaults marks roles stale, previews without writes, syncs once and stays idempotent', t => {
+test('CC Switch changes take effect in both hooks without sync or managed file changes', t => {
   const f = fixture(t);
+  const alerts = path.join(f.home, 'codex-kit-alerts.jsonl');
+  const managed = () => f.snapshot(['config.toml', 'codex-kit-alerts.jsonl']);
+  const observe = model => assertHookAllowed(f, { hook_event_name: 'PreModelRequest', agent_type: 'tester', model });
+  const dispatch = model => preToolUse('spawn_agent', { model });
   write(f.config, agentsConfig('model-a', 'low'));
   f.ok('install');
-  for (const role of roles) assertRoleSettings(f.home, role, 'model-a', 'low');
+  const installed = managed();
+  assertInherited(f);
+  assertHookAllowed(f, dispatch('model-a'));
+  assertHookDenied(f, dispatch('model-b'));
+  observe('model-a');
 
   write(f.config, agentsConfig('model-b', 'high'));
-  const changedConfig = f.snapshot();
-  const status = f.fail('status');
-  for (const role of roles) assert.match(status, new RegExp(role + '\\.toml\\s+需要同步'));
-  assert.deepEqual(f.snapshot(), changedConfig);
-
-  const preview = f.ok('sync', '--dry-run');
-  assert.match(preview, /\[预览\] 更新/);
-  assert.match(preview, /未写入任何文件/);
-  assert.deepEqual(f.snapshot(), changedConfig);
-
-  f.ok('sync');
-  for (const role of roles) assertRoleSettings(f.home, role, 'model-b', 'high');
-  const synced = f.snapshot();
-  assert.match(f.ok('status'), /完整且最新/);
-  for (const command of ['sync', 'install']) {
-    assert.match(f.ok(command), /无需修改/);
-    assert.deepEqual(f.snapshot(), synced);
+  assertHookAllowed(f, dispatch('model-b'));
+  assertHookDenied(f, dispatch('model-a'));
+  observe('model-b');
+  observe('model-a');
+  assert.deepEqual(read(alerts).trim().split('\n').map(line => JSON.parse(line).event),
+    ['PreToolUse', 'PreToolUse', 'PreModelRequest']);
+  for (const effort of ['high', 'low', undefined]) {
+    write(f.config, agentsConfig('model-b', effort));
+    const status = f.ok('status');
+    assert.match(status, /完整且最新/);
+    assert.match(status, effort ? /推理强度已配置/ : /推理强度未配置/);
+    assert.doesNotMatch(status, /需要同步/);
+    assert.deepEqual(managed(), installed);
   }
-
-  write(f.config, agentsConfig('model-b'));
-  f.fail('status');
-  f.ok('sync');
-  for (const role of roles) assertRoleSettings(f.home, role, 'model-b', null);
-  assert.match(f.ok('status'), /完整且最新/);
+  for (const args of [['sync', '--dry-run'], ['sync'], ['install']]) {
+    assert.match(f.ok(...args), /无需修改/);
+    assert.deepEqual(managed(), installed);
+  }
 });
 
 test('reasoning effort alone warns and leaves all roles model-free and effort-free', t => {
@@ -192,7 +192,7 @@ test('reasoning effort alone warns and leaves all roles model-free and effort-fr
   write(f.config, configText);
   const output = f.ok('install');
   assert.match(output, /警告[^\n]*default_subagent_reasoning_effort/);
-  for (const role of roles) assertRoleSettings(f.home, role, null, null);
+  assertInherited(f);
   assert.match(f.ok('status'), /完整且最新/);
   const installed = f.snapshot();
   assert.match(f.ok('sync'), /无需修改/);
@@ -200,33 +200,73 @@ test('reasoning effort alone warns and leaves all roles model-free and effort-fr
   assert.equal(read(f.config), configText);
 });
 
-test('removing [agents] defaults after pinning refuses silent downgrade and keeps every file intact', t => {
+test('v3.2 pinned roles and static guard upgrade in place with or without defaults', t => {
+  for (const command of ['install', 'sync']) {
+    const f = fixture(t);
+    if (command === 'sync') write(f.config, agentsConfig('new-default', 'medium'));
+    f.ok('install');
+    const pristine = f.snapshot();
+    for (const role of roles) {
+      const body = managedBody(read(f.role(role)), role).replace(/^description = .*$/m,
+        '$&\nmodel = "old-default"\nmodel_reasoning_effort = "high"');
+      assert.match(body, /old-default/);
+      write(f.role(role), '# codex-subagent-kit:managed version=3 role=' + role +
+        ' template_sha256=' + sha256(body) + '\n\n' + body + '\n');
+    }
+    const guard = 'const CONFIG = {"version":3,"model":"old-default"};';
+    write(f.guard, '// codex-subagent-kit:managed version=3 kind=guard sha256=' + sha256(guard) + '\n\n' + guard + '\n');
+    const before = f.snapshot();
+    assert.match(f.fail('status'), /需要同步/);
+    assert.match(f.ok(command, '--dry-run'), /预览.*更新/);
+    assert.deepEqual(f.snapshot(), before);
+    f.ok(command);
+    assertInherited(f);
+    assert.deepEqual(f.snapshot(), pristine);
+    assert.match(f.ok('status'), /完整且最新/);
+    if (command === 'sync') assertHookDenied(f, preToolUse('spawn_agent', { model: 'old-default' }));
+  }
+});
+
+test('guard reads its installed config only and keeps the parser license', t => {
   const f = fixture(t);
-  write(f.config, agentsConfig('pinned-model', 'high'));
+  write(f.config, agentsConfig('home-default'));
+  write(path.join(f.project, 'config.toml'), agentsConfig('project-decoy'));
   f.ok('install');
-  const pinnedRoles = roles.map(role => read(f.role(role)));
-  for (const role of roles) assertRoleSettings(f.home, role, 'pinned-model', 'high');
-
-  write(f.config, 'model = "main-only"\n[agents]\ndefault_subagent_reasoning_effort = "low"\n');
-  const beforeStatus = f.snapshot();
-  const status = f.fail('status');
-  assert.match(status, /固定模型|静默降级|拒绝移除/);
-  assert.deepEqual(f.snapshot(), beforeStatus);
-  for (const command of ['sync', 'install']) {
-    const output = f.fail(command);
-    assert.match(output, /固定模型|静默降级|拒绝移除/);
-    assert.deepEqual(f.snapshot(), beforeStatus);
-  }
-  for (const [i, role] of roles.entries()) assert.equal(read(f.role(role)), pinnedRoles[i]);
-
+  assert.match(read(f.guard), /SPDX-License-Identifier: BSD-3-Clause/);
+  assertHookAllowed(f, preToolUse('spawn_agent', { model: 'home-default' }));
+  assertHookDenied(f, preToolUse('spawn_agent', { model: 'project-decoy' }));
   fs.unlinkSync(f.config);
-  const beforeMissing = f.snapshot();
-  for (const command of ['status', 'sync', 'install']) {
-    const output = f.fail(command);
-    assert.match(output, /固定模型|静默降级|拒绝移除/);
-    assert.deepEqual(f.snapshot(), beforeMissing);
+  assertHookAllowed(f, preToolUse('spawn_agent', { model: 'other' }));
+});
+
+test('guard reloads added, invalid, removed and restored config without exposing values', t => {
+  const f = fixture(t);
+  f.ok('install');
+  const explicit = preToolUse('spawn_agent', { model: 'other' });
+  assertHookAllowed(f, explicit);
+  write(f.config, agentsConfig('new-default'));
+  assertHookDenied(f, explicit);
+  for (const invalid of ['[agents]\ndefault_subagent_model = "secret-canary', agentsConfig(' secret-canary'),
+    'agents = "secret-canary"', 'agents = 2026-12-28', '[[agents]]']) {
+    write(f.config, invalid);
+    const before = f.snapshot();
+    const result = runGuard(f, explicit);
+    assert.equal(result.status, 0);
+    assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, 'deny');
+    assert.doesNotMatch(result.stdout + result.stderr, /secret-canary/);
+    assertHookAllowed(f, preToolUse('spawn_agent', {}));
+    assertHookAllowed(f, { hook_event_name: 'PreModelRequest', agent_id: 'a', model: 'other' });
+    assert.deepEqual(f.snapshot(), before);
+    assertHookDenied(f, preToolUse('resume_agent', {}));
   }
-  for (const [i, role] of roles.entries()) assert.equal(read(f.role(role)), pinnedRoles[i]);
+  write(f.config, 'model = "main-only"\n');
+  assertHookAllowed(f, explicit);
+  assert.match(f.ok('status'), /完整且最新/);
+  fs.unlinkSync(f.config);
+  assertHookAllowed(f, explicit);
+  assert.match(f.ok('status'), /完整且最新/);
+  write(f.config, agentsConfig('restored'));
+  assertHookDenied(f, explicit);
 });
 
 test('invalid config.toml and invalid [agents] fields abort before changing any other file', t => {
@@ -271,7 +311,7 @@ test('invalid config protects an installed home, while uninstall still succeeds 
   write(f.rules, '# personal prefix\n');
   f.ok('install');
   const installed = f.snapshot();
-  for (const role of roles) assertRoleSettings(f.home, role, 'pinned-model', 'high');
+  assertInherited(f);
 
   const override = path.join(f.home, 'AGENTS.override.md');
   write(override, '# personal override\n');
@@ -402,7 +442,7 @@ test('guard blocks recovery when no default model is configured but allows ordin
   const f = fixture(t);
   const output = f.ok('install');
   assert.match(output, /警告[^\n]*(未找到|未设置)/);
-  for (const role of roles) assertRoleSettings(f.home, role, null, null);
+  assertInherited(f);
   assertHookDenied(f, preToolUse('resume_agent', {}));
   assertHookDenied(f, preToolUse('multi_agent_v1resume_agent', {}));
   assertHookAllowed(f, preToolUse('spawn_agent', { prompt: 'normal task' }));
@@ -742,7 +782,7 @@ test('CLI status, install, sync and preview never print the configured model val
   ];
   const replacement = 'second-secret-model-$&-do-not-print';
   write(f.config, agentsConfig(replacement, 'low'));
-  outputs.push(f.fail('status'), f.ok('sync', '--dry-run'), f.ok('sync'), f.ok('status'));
+  outputs.push(f.ok('status'), f.ok('sync', '--dry-run'), f.ok('sync'), f.ok('status'));
   for (const output of outputs) {
     assert.ok(!output.includes(model), '输出泄露实际模型：' + output);
     assert.ok(!output.includes(replacement), '输出泄露实际模型：' + output);
@@ -774,7 +814,7 @@ test('config hook conflicts warn without rewriting config.toml and hooks.state i
   assert.equal(read(stateOnly.config), stateConfig);
 });
 
-test('v3.1 managed version=3 block and roles upgrade without Python and apply configured model', t => {
+test('v3.1 managed version=3 block and roles upgrade without Python and inherit defaults', t => {
   const f = fixture(t, { withoutPython: true });
   const prefix = '用户 v3.1 前缀\n';
   const suffix = '用户 v3.1 后缀\n';
@@ -801,7 +841,7 @@ test('v3.1 managed version=3 block and roles upgrade without Python and apply co
   assert.ok(read(f.rules).startsWith(prefix));
   assert.ok(read(f.rules).endsWith(suffix));
   assert.match(read(f.rules), /begin-global version=3 keep=1/);
-  for (const role of roles) assertRoleSettings(f.home, role, 'from-v31-model', 'high');
+  assertInherited(f);
   assert.equal(read(path.join(f.home, 'agents', 'custom.toml')), '# personal role\n');
   assert.equal(read(f.config), agentsConfig('from-v31-model', 'high'));
   assert.match(f.ok('status'), /完整且最新/);
@@ -810,7 +850,7 @@ test('v3.1 managed version=3 block and roles upgrade without Python and apply co
   assert.deepEqual(f.snapshot(), upgraded);
 });
 
-test('no-Python PATH installs complex TOML, previews and syncs updates, then preserves personal data', t => {
+test('no-Python PATH installs complex TOML, follows updates without sync, then preserves personal data', t => {
   const f = fixture(t, { withoutPython: true });
   const originalRules = '\uFEFF# 个人规则\r\n保留尾部空格  ';
   const personalHooks = {
@@ -843,13 +883,14 @@ test('no-Python PATH installs complex TOML, previews and syncs updates, then pre
   assert.deepEqual(f.snapshot(), before, 'install --dry-run 不得写入');
 
   f.ok('install');
-  for (const role of roles) assertRoleSettings(f.home, role, model1, reasoning1);
+  assertInherited(f);
   const rules = read(f.rules);
   assert.ok(rules.startsWith('\uFEFF'));
   assert.ok(rules.includes('# 个人规则\r\n保留尾部空格  '));
   assert.equal(rules.match(/:begin-global/g)?.length, 1);
   assert.equal(rules.match(/:end-global/g)?.length, 1);
   assert.doesNotMatch(rules.replaceAll('\r\n', ''), /\n/, '个人规则原有 CRLF 应保留');
+  assertHookAllowed(f, preToolUse('spawn_agent', { model: model1 }));
   const mergedHooks = parseJsonText(read(f.hooks));
   assert.deepEqual(mergedHooks.hooks.SessionStart, personalHooks.hooks.SessionStart);
   assert.equal(guardHandlers(mergedHooks, 'PreToolUse', f.guard).length, 1);
@@ -866,22 +907,17 @@ test('no-Python PATH installs complex TOML, previews and syncs updates, then pre
   assert.deepEqual(f.snapshot(), installed, '重复 install/sync/status 必须幂等');
 
   const model2 = 'dotted-$&-single';
-  const reasoning2 = 'low';
   const config2 = '# 更新后的配置\r\n' +
     'agents.default_subagent_model = "dotted-$&-single"\r\n' +
     "agents.default_subagent_reasoning_effort = 'low'\r\n";
   write(f.config, config2);
   const changed = f.snapshot();
-  const status = f.fail('status');
-  for (const role of roles) assert.match(status, new RegExp(role + '\\.toml\\s+需要同步'));
-  assert.deepEqual(f.snapshot(), changed, 'status 不得写入待同步角色');
-
-  const syncPreview = f.ok('sync', '--dry-run');
-  assert.match(syncPreview, /\[预览\] 更新/);
-  assert.match(syncPreview, /未写入任何文件/);
-  assert.deepEqual(f.snapshot(), changed, 'sync --dry-run 不得写入');
-  f.ok('sync');
-  for (const role of roles) assertRoleSettings(f.home, role, model2, reasoning2);
+  assertHookAllowed(f, preToolUse('spawn_agent', { model: model2 }));
+  assert.match(f.ok('status'), /完整且最新/);
+  assert.match(f.ok('sync', '--dry-run'), /无需修改/);
+  assert.deepEqual(f.snapshot(), changed);
+  assertHookDenied(f, preToolUse('spawn_agent', { model: model1 }));
+  assertInherited(f);
   assert.equal(read(f.config), config2);
   assert.deepEqual(parseJsonText(read(f.hooks)).hooks.SessionStart, personalHooks.hooks.SessionStart);
   assert.ok(read(f.rules).includes('# 个人规则\r\n保留尾部空格  '));
@@ -912,7 +948,7 @@ test('no-Python PATH installs model-free roles without config.toml and stays ide
   const output = f.ok('install');
   assert.match(output, /警告[^\n]*未找到/);
   assert.ok(!fs.existsSync(f.config), 'install 不应创建 config.toml');
-  for (const role of roles) assertRoleSettings(f.home, role, null, null);
+  assertInherited(f);
   assert.ok(fs.existsSync(f.hooks));
   assert.ok(fs.existsSync(f.guard));
   assert.match(f.ok('status'), /完整且最新/);

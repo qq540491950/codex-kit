@@ -89,19 +89,3 @@ export function readModelConfig(home) {
   }
   return { file, exists: true, ...inspectConfig(normalize(raw), file) };
 }
-
-// The model lines join the version=3 body, so the existing managed hash covers them.
-export function renderRoleBody(base, model, reasoning) {
-  if (model === null) return base;
-  const lines = ['model = ' + JSON.stringify(model)];
-  if (reasoning !== null) lines.push('model_reasoning_effort = ' + JSON.stringify(reasoning));
-  return base.replace(/^description = .*$/m, line => line + '\n' + lines.join('\n'));
-}
-
-export function roleHasPinnedModel(raw) {
-  const text = normalize(raw ?? '');
-  const match = text.match(/^# codex-subagent-kit:managed version=3 role=\w+ template_sha256=[a-f0-9]{64}\n\n([\s\S]*)$/);
-  if (!match) return false;
-  const header = match[1].split(/^developer_instructions\s*=/m)[0];
-  return /^model\s*=\s*"/m.test(header);
-}

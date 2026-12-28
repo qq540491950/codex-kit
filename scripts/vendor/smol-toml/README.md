@@ -1,6 +1,6 @@
 # smol-toml 1.9.1（随包内置）
 
-`dist/index.cjs` 与 `LICENSE` 取自 npm 官方发布包，字节未改动，供 `scripts/model.mjs` 直接解析 `config.toml`，无需 `npm install` 或 Python。
+`dist/index.cjs` 与 `LICENSE` 取自 npm 官方发布包，字节未改动，供 `scripts/model.mjs` 直接解析 `config.toml`。`scripts/guard.mjs` 还会将解析器及其许可证注释嵌入独立的守卫脚本，供 Hook 在运行时读取配置。无需 `npm install` 或 Python。
 
 ## 来源与许可证
 

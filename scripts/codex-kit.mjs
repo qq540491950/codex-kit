@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { checkDirectory, hash, normalize, Plan, read, roles, roleVersion } from './files.mjs';
 import { planGuard } from './guard.mjs';
 import { cleanup, registryPath } from './legacy.mjs';
-import { readModelConfig, renderRoleBody, roleHasPinnedModel } from './model.mjs';
+import { readModelConfig } from './model.mjs';
 
 const templates = fileURLToPath(new URL('../templates/', import.meta.url));
 const home = path.resolve(process.env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex'));
@@ -27,7 +27,7 @@ const help = `codex-kit ${release} · 当前用户全局协作规则、角色与
   codex-kit cleanup <目录> [--dry-run]   仅清理指定旧目录
 
 全局目录由 CODEX_HOME 指定，默认 ~/.codex。日常命令不访问项目，也不安装 Git Hook。
-角色模型与推理设置从 config.toml 的 [agents] 默认子代理设置读取并写入受管角色，不修改 config.toml。
+三个角色继承 config.toml 的 [agents] 默认模型与推理强度。切换设置无需 sync，Hook 动态读取配置。
 托管 Hook 仅写入磁盘，需在 Codex 中审核并信任后才会生效。`;
 
 function template(...parts) {
@@ -90,7 +90,6 @@ function runGlobal(command, dryRun) {
   const config = remove ? null : readModelConfig(home);
 
   checkDirectory(agents);
-  let downgrade = false;
   for (const role of roles) {
     const file = path.join(agents, role + '.toml');
     const before = read(file);
@@ -103,10 +102,8 @@ function runGlobal(command, dryRun) {
     if (version) managedCount++;
     let next = null;
     if (!remove) {
-      const base = template('.codex', 'agents', role + '.toml');
-      const body = renderRoleBody(base, config.model, config.reasoning);
+      const body = template('.codex', 'agents', role + '.toml');
       next = `# codex-subagent-kit:managed version=3 role=${role} template_sha256=${hash(body)}\n\n${body}\n`;
-      if (version && config.model === null && roleHasPinnedModel(before)) downgrade = true;
     }
     if (status) console.log(role + '.toml  ' + (!version ? '未安装' : before === next ? '已托管且最新' : '需要同步'));
     plan.set(file, before, next);
@@ -114,14 +111,14 @@ function runGlobal(command, dryRun) {
   }
 
   if (!remove) {
-    if (downgrade) {
-      const detail = '已托管的角色文件写入了固定模型，但 config.toml 未设置 [agents].default_subagent_model；为避免静默降级，拒绝移除角色中的模型设置';
-      if (!status) throw new Error(detail + '。未改动任何文件；如确需解除固定，请先运行 codex-kit uninstall，再运行 install。');
-      console.warn('警告：' + detail + '。status 未改动任何文件，install/sync 会拒绝执行；如确需解除固定，请先运行 codex-kit uninstall，再运行 install。');
-    } else if (config.model === null) {
+    if (status) {
+      console.log('config.toml [agents] 默认设置（模型' + (config.model === null ? '未配置' : '已配置') +
+        '，推理强度' + (config.reasoning === null ? '未配置' : '已配置') + '）。');
+    }
+    if (config.model === null) {
       const where = config.exists ? 'config.toml 未设置 [agents].default_subagent_model' : '未找到 ' + config.file;
-      console.warn('警告：' + where + '，三个托管角色保持不绑定模型；新建子代理使用 Codex 默认设置，实际会话可覆盖。' +
-        (config.reasoning !== null ? ' 已设置 default_subagent_reasoning_effort，但未固定模型，推理设置不写入角色。' : ''));
+      console.warn('警告：' + where + '，子代理模型由 Codex 决定，Hook 跳过模型比较。' +
+        (config.reasoning !== null ? ' 已设置 default_subagent_reasoning_effort。' : ''));
     }
     if (config.hooksDisabled) {
       console.warn('警告：config.toml 的 [features].hooks = false，托管 Hook 即使落盘也不会生效；未改动 config.toml。');
@@ -136,7 +133,7 @@ function runGlobal(command, dryRun) {
 
   // Same Plan as AGENTS.md and roles, so a dry run or status never writes hooks either.
   const beforeGuard = plan.changes.size;
-  const hasGuard = Boolean(planGuard({ home, plan, remove, status, model: remove ? null : config.model }));
+  const hasGuard = Boolean(planGuard({ home, plan, remove, status }));
   const guardChanged = plan.changes.size > beforeGuard;
 
   if (fs.existsSync(registryPath(home))) {
