@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { hash, roles } from '../scripts/files.mjs';
+import toml from '../scripts/vendor/smol-toml/dist/index.cjs';
 
 const cli = fileURLToPath(new URL('../scripts/codex-kit.mjs', import.meta.url));
 const read = file => fs.readFileSync(file, 'utf8');
@@ -187,6 +188,134 @@ const globalBlock = (body, { keep = '1', eol = '\n' } = {}) =>
     body, '<!-- codex-subagent-kit:end-global -->', ''].join('\n').replaceAll('\n', eol);
 const oldV2Role = (name, body) =>
   '# codex-subagent-kit:managed version=2 role=' + name + ' template_sha256=' + hash(body) + '\n\n' + body + '\n';
+
+const assertIncludes = (text, fragments, label) => {
+  for (const fragment of fragments) {
+    assert.ok(text.includes(fragment), `${label} is missing: ${fragment}`);
+  }
+};
+
+test('runtime templates stay within explicit UTF-8 byte budgets', () => {
+  // These are deliberate maintenance budgets, with room for small rule updates.
+  // Measure LF with one trailing newline, independent of checkout settings and managed headers.
+  const budgets = {
+    'AGENTS.md': 8192,
+    '.codex/agents/researcher.toml': 2048,
+    '.codex/agents/implementer.toml': 2048,
+    '.codex/agents/tester.toml': 2048,
+  };
+  for (const [file, maxBytes] of Object.entries(budgets)) {
+    const actual = Buffer.byteLength(templateText(file) + '\n');
+    assert.ok(actual <= maxBytes, `${file}: ${actual} bytes exceeds ${maxBytes}`);
+  }
+});
+
+test('local generated configuration ignore rules are root-scoped', () => {
+  const lines = read(new URL('../.gitignore', import.meta.url)).split(/\r?\n/);
+  for (const pattern of ['/AGENTS.md', '/HANDOFF.md', '/.codex/']) {
+    assert.ok(lines.includes(pattern), `missing root-scoped ignore pattern: ${pattern}`);
+  }
+  for (const pattern of ['AGENTS.md', 'HANDOFF.md', '.codex']) {
+    assert.ok(!lines.includes(pattern), `broad ignore pattern remains: ${pattern}`);
+  }
+});
+
+test('installed instructions retain review, evidence and role boundaries', t => {
+  const { home, rules, role, ok } = fixture(t);
+  const config = path.join(home, 'config.toml');
+  const customWindow = 'model_context_window = 196608\r\nmodel_auto_compact_token_limit = 160000\r\n';
+  write(config, customWindow);
+  ok('install');
+  assert.equal(read(config), customWindow);
+  const globalRules = read(rules);
+  assertIncludes(globalRules, [
+    '窗口 70%，或连续 2 轮无实质进展',
+    '派单写清目标、定位（文件:行号/符号）、契约',
+    '复用可见且仍有效的信息',
+    '工具调用先限路径、符号或段落',
+    '原始退出码及失败/跳过/超时/截断',
+    '亲审本次全部实际 diff 与新增文件（含未跟踪）',
+    '返工仅复用确认未变的已审部分',
+    '不得暂存、提交或推送',
+  ], 'global instructions');
+
+  // Check the effective TOML values, not text that could appear in a comment.
+  const agent = name => toml.parse(read(role(name)));
+  const researcher = agent('researcher');
+  const implementer = agent('implementer');
+  const tester = agent('tester');
+  assert.equal(researcher.sandbox_mode, 'read-only');
+  const roleContracts = {
+    researcher: [
+      '从已知符号/文件:行号追踪待证问题',
+      '区分已有结论与自行核实的证据',
+      '精确 文件:行号 与简短要点',
+    ],
+    implementer: [
+      '依据定位和契约定向读实现与关联接口',
+      '命令、原始退出码、失败/跳过/超时/截断及结果要点',
+      '实际 diff 与新增文件',
+    ],
+    tester: [
+      '按被测行为定位用例',
+      '优先查看失败上下文',
+      '覆盖边界/异常/并发/回归',
+      '不 mock 核心逻辑或弱化断言',
+      '不修改业务源码',
+    ],
+  };
+  for (const { name, developer_instructions: instructions } of [researcher, implementer, tester]) {
+    assertIncludes(instructions, [
+      '窗口 70%，或连续 2 轮无实质进展',
+      '不再派发子任务',
+      '不宣布验收通过',
+      ...roleContracts[name],
+    ], `${name} instructions`);
+  }
+});
+
+test('task routing no longer uses file count as a gate and retains mandatory roles', () => {
+  const rules = templateText('AGENTS.md');
+  const lines = rules.split('\n');
+  const tier = level => {
+    const entries = lines.filter(line => line.startsWith(`- **${level}`));
+    assert.equal(entries.length, 1, `expected one routing rule for ${level}`);
+    return entries[0];
+  };
+  const small = tier('S');
+  const medium = tier('M');
+  const large = tier('L');
+  assertIncludes(small, ['风险低', '多文件机械修改', '主代理默认不派单'], 'S routing');
+  assertIncludes(medium, ['1–2 个活跃子代理', '`researcher`', '`tester`'], 'M routing');
+  const mediumLarge = lines.find(line => line.includes('M/L'));
+  assert.ok(mediumLarge, 'missing M/L routing rule');
+  assertIncludes(mediumLarge, ['M/L', '`implementer`', '返工', '主代理不接管'], 'M/L routing');
+  assertIncludes(large, ['单文件涉及底层内存或并发风险', '`researcher`', '`implementer`', '`tester`', '独立回归'], 'L routing');
+  const sources = {
+    'templates/AGENTS.md': rules,
+    'README.md': read(new URL('../README.md', import.meta.url)),
+    'docs/guide.md': read(new URL('../docs/guide.md', import.meta.url)),
+  };
+  for (const [file, text] of Object.entries(sources)) {
+    const stale = text.match(/S[^\n（]*（1[–-]2\s*个?文件/);
+    assert.ok(!stale, `${file}: stale S file cap: ${stale?.[0]}`);
+    assert.match(text, /文件数仅供参考/);
+  }
+});
+
+test('coordination, evidence reuse and repeated defects have separate safeguards', () => {
+  const lines = templateText('AGENTS.md').split('\n');
+  const rule = pattern => lines.find(line => pattern.test(line));
+  assert.match(rule(/在途任务/), /合并.*在途任务.*通知.*等待/);
+  assert.match(rule(/在线/), /在线.*复验.*关闭/);
+  assert.match(rule(/失联/), /不恢复.*在途写入/);
+
+  const reuse = rule(/复用测试结果/);
+  assert.match(reuse, /代码.*依赖.*环境.*参数.*覆盖.*成功.*证据/);
+  assert.match(reuse, /超时.*不复用.*强制.*高风险.*独立回归/);
+  assert.match(rule(/连接失败/), /最多重试 1 次/);
+  assert.match(rule(/同一(?:缺陷|问题)/), /第二次.*根因.*第三次.*主代理.*收束/);
+});
 
 test('global install upgrades existing v2 and v1 roles to v3 and refuses edited legacy roles', t => {
   const { rules, role, ok, fail } = fixture(t);

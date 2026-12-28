@@ -1,0 +1,21 @@
+# Node.js dependencies and generated output
+node_modules/
+/dist/
+coverage/
+.nyc_output/
+
+# Local configuration and temporary files
+/AGENTS.md
+/HANDOFF.md
+/.codex/
+.env
+.env.*
+!.env.example
+*.log
+*.tmp-*
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
+*~
