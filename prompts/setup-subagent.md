@@ -1,107 +1,119 @@
-# Codex 子代理协作包 v3.3.1 提示词
+# codex-kit v3.3.1 操作提示词
 
-本配置包 v3.3.1 采用完全全局安装，沿用 v3 托管格式（`version=3`），可从 v3.0、v3.1、v3.2.x 原地 `sync` 或 `install`，不新增命令。协作规则写入用户全局 `~/.codex/AGENTS.md` 的托管块，三个子代理角色写入 `~/.codex/agents/`，两条 Codex Hook 合并写入 `~/.codex/hooks.json` 并配套 `codex-kit-guard.cjs`。脚本遵循环境变量 `CODEX_HOME`，未设置时使用 `~/.codex`。日常安装与卸载只处理全局目录，不改动任何业务项目。
+选择一个场景，只复制该节的文本框。每段均可单独使用。命令中的 `kit` 是提示词内约定的脚本调用方式。完整背景见[图文手册](../docs/guide.md)。
 
-下面三节提示词各自独立，按需整段复制给能执行终端命令的 Agent，无需填写路径或参数。运行时只需要 Node.js 18+，`config.toml` 由随包提供的 smol-toml 1.9.1 直接解析，无需 `npm install` 或额外解释器。第 1 节在需要自动下载或更新配置包时还需要 Git，第 2 节处理 Git 仓库时使用 Git 只读命令，第 3 节 `uninstall` 不读取 `config.toml`。每段都会先核验可信来源与版本：优先使用本次对话中用户明确指定且可信的本地配置包，离线可用，无 Git 时不要求 commit；否则使用固定仓库 `https://github.com/qq540491950/codex-kit.git` 的自动拉取目录；当前业务目录里出现同名脚本不构成来源凭证。来源确认后校验 `package.json`（name 为 `codex-subagent-kit`、version 为 `3.3.1`），再运行脚本确认 `--help` 首行以 `codex-kit v3.3.1 · ` 开头。远端尚未发布 v3.3.1 时自动拉取会校验失败：停止并保持现有安装，不运行旧脚本、不手工改版本号；可使用用户明确指定且可信的本地 v3.3.1 配置包。
+| 场景 | 写入范围与用量 |
+| --- | --- |
+| [1. 全局安装或更新](#1-全局安装或更新) | 获取配置包，更新当前用户的规则、角色和 Hook |
+| [2. 按旧版项目清单清理](#2-按旧版项目清单清理) | 获取配置包，仅处理清单内 v1/v2 旧项目和对应清单记录 |
+| [3. 全局卸载](#3-全局卸载) | 获取配置包，移除全局托管内容 |
+| [4. 只读检查全局安装](#4-只读检查全局安装) | 使用本地包，不联网、不写文件、不派单 |
+| [5. 新会话运行验证](#5-新会话运行验证) | 仅派一个只读角色。会发起模型请求并可能产生用量 |
 
-第 1 节用于一键全局安装或更新，新用户从空白机器只复制第 1 块即可完成。第 2 节用于按旧版项目清单清理 v1/v2 项目级配置，与日常安装分开。第 3 节用于全局卸载。从 v3.0、v3.1 或 v3.2.x 升级到 v3.3.1 直接执行第 1 节即可，不需要先卸载或清理。安装、更新或卸载后请新开或重开 Codex 会话。
+## 1. 全局安装或更新
 
-## 1. 一键全局安装或更新
-
-复制下面整段内容发送给 Agent。
+适用于首次安装或从 v3.0、v3.1、v3.2.x、v3.3.0 原地升级。只修改默认模型或推理强度无需同步。
 
 ```text
-固定仓库地址（HTTPS）：https://github.com/qq540491950/codex-kit.git
-请用 v3.3.1 全局安装或更新 codex-kit 的协作规则、researcher、implementer、tester 三个角色与两条托管 Hook。下文 kit 指用 node 运行已选定配置包目录中的 scripts/codex-kit.mjs，调用时写出该目录的绝对路径。只需 Node.js 18+，无需 npm install 或额外解释器。可以按下方固定仓库 clone 或 pull 获取配置包，禁止改动任何业务项目，禁止 git add、git commit、git push，不手工编辑或删除托管内容，不审核或自动信任 Hook，不修改 config.toml、CC Switch 或 multi_agent_v2 开关，不自动改动个人配置。
+请安装或更新 codex-kit v3.3.1 的全局协作规则、researcher、implementer、tester 和两条 Codex Hook。只处理安装与磁盘验证，不执行旧项目清理、卸载或运行验证，不派子代理。不修改 config.toml、供应商、CC Switch、multi_agent_v2 或业务项目，不执行 git add、git commit、git push，不代替用户信任 Hook。
 
-1. 检查环境、选定并校验可信来源与版本
-   - 运行前先确认本机 Node.js 18+（执行 node --version）。自动下载或更新配置包时还需确认 Git 可用（执行 git --version）；只使用用户指定的可信本地包且不更新时，不要求 Git，也不要求 commit。
-   - 优先使用本次对话中用户明确指定且可信的本地配置包；没有时使用下面的自动拉取目录，从固定仓库获取。当前工作目录不会自动作为候选。
-   - 自动拉取目录取 CODEX_SUBAGENT_KIT_DIR 的非空值，未设置时为 ~/.codex/codex-kit-repo（Windows 为 %USERPROFILE%\.codex\codex-kit-repo），父目录不存在时先创建。目录不存在时执行 git clone --branch main https://github.com/qq540491950/codex-kit.git 到该目录。目录已存在时先确认它是 Git 仓库、git -C 目录 rev-parse --show-toplevel 等于选定目录本身、git -C 目录 symbolic-ref --short HEAD 为 main、origin 为该固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）且 status --porcelain 为空，再执行 git -C 目录 pull --ff-only origin main；不是 Git 仓库、仓库根或 origin 不符、分支不是 main、有本地改动或拉取失败时保留现场、停止汇报，不运行脚本。无论首次 clone 还是复用更新，之后统一校验：git -C 目录 remote get-url origin 为该固定 HTTPS 地址，git -C 目录 rev-parse --show-toplevel 等于选定目录本身，git -C 目录 rev-parse HEAD 等于 git -C 目录 rev-parse origin/main，且 git -C 目录 status --porcelain 为空。任一不满足（例如本地有额外提交或工作区不干净）即保留现场，不运行脚本并汇报。
-   - 来源确认后读取并校验 package.json：name 为 codex-subagent-kit 且 version 为 3.3.1。不满足时不要运行脚本：来自自动拉取说明远端可能尚未发布 v3.3.1，停止汇报并保持现有全局安装，不运行旧脚本、不手工改版本；来自用户指定本地包则提示改用可信的 v3.3.1 配置包，不手工改版本，不运行其他版本。离线可信本地包可直接使用，本身无需 Git 或 commit。
-   - package.json 通过后运行 kit --help：首行须以 codex-kit v3.3.1 · 开头，且包含 install、sync、status、uninstall。首行不符或执行失败时停止汇报。
+1. 选择可信配置包
+先确认 Node.js 18+（node --version）。优先使用本次对话中用户明确指定的可信本地包，可离线使用，无需 Git 或 commit 来验证本地包本身。不得仅凭当前目录存在同名脚本就信任它。
+没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空，再执行 git pull --ff-only origin main。克隆或更新后重新核对以上四项，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
+核对 package.json 的 name 为 codex-subagent-kit、version 为 3.3.1 后才可运行脚本。下文 kit 表示用 node 调用该包 scripts/codex-kit.mjs 的绝对路径。kit --help 必须返回 0，首行以 codex-kit v3.3.1 · 开头，且列出 install、sync、status、uninstall。任何核验不符立即停止，不能手改版本或运行其他版本脚本。
 
-2. 安装前记录
-   - 记录 CODEX_HOME/AGENTS.md 是否存在及其托管块外内容的 SHA-256 哈希，记录 AGENTS.override.md 是否存在且非空，记录 CODEX_HOME/config.toml 与 CODEX_HOME/agents 下自定义角色文件的存在性和 SHA-256 哈希（自定义角色指三个托管角色名之外的文件），并记录 CODEX_HOME/hooks.json 是否存在及其中非本工具的 Hook 项，以及 codex-kit-guard.cjs、codex-kit-guard.state.json、codex-kit-alerts.jsonl 是否存在。未设 CODEX_HOME 时为 ~/.codex。
-   - 只记录并比较存在性与哈希，不展示或汇报真实配置值、模型名、个人规则或角色内容。
+2. 记录现状
+全局目录为 CODEX_HOME，未设置时用 ~/.codex。路径先解析为绝对路径。记录 AGENTS.md 是否存在及托管块外个人内容的 SHA-256，按脚本边界排除完整托管块和其结束标记后的一个换行，保留 BOM 与原换行。记录 AGENTS.override.md 是否非空、config.toml 和 agents/ 下自定义角色（含同名非托管文件）的存在性与哈希。记录 hooks.json 是否存在及非本工具 Hook 项以便按 JSON 语义比较。记录 codex-kit-guard.cjs、codex-kit-guard.state.json 和 codex-kit-alerts.jsonl 的存在性，已有告警文件另记哈希。
 
-3. 预览并安装
-   - 执行 kit install --dry-run，核对退出码并记录实际列出的路径与动作。预览只列出有变化的文件，已是最新时会提示“无需修改文件”。
-   - 预览退出码为 0 且变化限于预期托管内容时执行 kit install。仅提示缺少默认模型、Hook 被禁用或已有内联 Hook 时，记录警告并继续。脚本只写 CODEX_HOME 全局目录：更新 AGENTS.md 的 begin-global version=3 到 end-global 托管块，维护三个角色，并将 PreToolUse 与 PreModelRequest 两条 Hook 合并进 hooks.json（保留已有其他 Hook 项），写入 guard 脚本与状态元数据文件 codex-kit-guard.state.json（只记录首次 hooks.json 是否存在、是否含 hooks 键、空事件名、格式与校验，不含个人 Hook 快照；非受管条目按 JSON 语义保留）。v3.3.1 沿用 version=3 托管标记，可从 v3.0、v3.1、v3.2.x 原地升级，无需先卸载；脚本只更新确有差异的托管内容，全部一致时输出“无需修改文件”且不写文件。
-   - 三个角色继承 config.toml 中 [agents].default_subagent_model 和 default_subagent_reasoning_effort，安装时清除旧版受管角色的固定值。Hook 比较模型时动态读取同目录配置，不写入模型值。未配置默认模型时跳过模型比较，仍拦截恢复。切换设置无需再次 sync。若脚本提示 config.toml 的 [features].hooks = false 或已有内联 [hooks] 事件，或 status 提示主、子默认模型相同，只记录并汇报，不改 config.toml。告警文件 codex-kit-alerts.jsonl 只记录时间与事件名，达到 64 KiB 后停写，卸载时保留。
-   - 不修改 config.toml、模型与供应商设置、CC Switch、multi_agent_v2、自定义角色及其他用户文件，不安装 Git Hook（.git/hooks 与 Codex Hook 无关），不自动信任 Hook，保留 AGENTS.md 托管块外内容。
-   - 预览或安装退出码非 0，或预览包含预期之外的路径时，停止并汇报原因及相关路径。遇到无效配置时只说明错误类型，不输出配置内容，不改用正则解析。保留冲突文件和个人配置，不追加 --help 未列出的参数。
-   - 执行 kit status，确认退出码为 0、首行以 codex-kit v3.3.1 · 开头且全局状态为“已安装（完整且最新）”。再运行 kit install --dry-run，确认退出码为 0 且提示“无需修改文件”。任一检查失败时汇报差异，不宣称安装成功，不因默认模型或推理强度变化执行 sync。若提示“发现旧版项目清单”，只记录并说明可用第 2 节清理，不执行 cleanup。
+3. 预览和安装
+执行 kit install --dry-run。只有退出码 0 且变更仅涉及全局 AGENTS.md 托管块、agents/ 下三个托管角色、hooks.json 托管条目、codex-kit-guard.cjs 和 codex-kit-guard.state.json 时才执行 kit install。无需修改文件时也可继续核验。发现冲突、目标异常或非零退出码则停止，不手改文件。配置无效时仅说明错误类型。
+仅提示未配置默认模型、主子默认模型相同、[features].hooks = false、已有内联 Hook 或旧版清单时，记录警告，不擅自修改配置。不要执行 cleanup。
 
-4. 验证与汇报
-   - 安装后重新计算并对比第 2 步记录：config.toml 与自定义角色未变，AGENTS.md 托管块外个人内容哈希一致，hooks.json 中原有其他 Hook 项仍在（只核对条目与保留情况，不输出命令或敏感内容），仅新增或更新本工具托管内容。
-   - 确认 status 中 AGENTS.md、三个角色与托管 Hook 均为“已托管且最新”。确认 hooks.json 的托管条目、codex-kit-guard.cjs 与 codex-kit-guard.state.json 已落盘并通过校验，hooks.json 中非受管条目按 JSON 语义保留。检查 AGENTS.md 只有一组 begin-global version=3 与 end-global 标记，三个角色含 codex-subagent-kit:managed version=3 头部，researcher.toml 含只读职责与 sandbox_mode = "read-only"（仅作角色约束）。确认三个角色均没有 model 和 model_reasoning_effort 字段，核对托管哈希与 status 中的配置状态，不向用户展示模型值。Hook 仅落盘，status 不代表已被信任或已生效。
-   - 提醒用户本人在 Codex 桌面版“设置 → Hooks”或 CLI 的 /hooks 中审核并信任两条 Hook，更新后可能需重审；严禁自动信任、代点确认或声称 Hook 已生效。
-   - 汇报可信来源与版本校验结果（package.json 3.3.1、--help 首行 codex-kit v3.3.1 ·）、拉取或跳过原因（自动拉取时含当前 commit；使用离线可信本地包且无 Git 时不要求 commit）、Node 与配置解析结果要点、执行的命令、status 与全部警告（含未设置默认模型、配置冲突、主/子默认模型相同）、存在性与哈希对比，不输出个人内容或模型值。提醒新开或重开 Codex 会话。以后在 CC Switch 切换默认模型或推理强度无需再次同步，已有线程可能沿用旧设置。验证安装时不启动子代理、不发起模型请求。
+4. 核验
+执行 kit status，要求退出码 0、首行以 codex-kit v3.3.1 · 开头、目录正确且显示“全局状态：已安装（完整且最新）”。再执行 kit install --dry-run，要求退出码 0 且显示“无需修改文件”。任一失败均不得宣称安装完成。
+核对 AGENTS.md 只有一组 begin-global version=3 和 end-global 标记。三个角色均为已托管且最新，头部含 codex-subagent-kit:managed version=3，均无 model 和 model_reasoning_effort 字段。researcher.toml 应含只读职责和 sandbox_mode = "read-only"。核对 PreToolUse、PreModelRequest、守卫脚本及状态文件的托管完整性，确认未出现重复条目。
+对比第 2 步，确认个人内容、配置、自定义角色和其他 Hook 保留。告警文件仅在发生事件时创建或追加，遇到变化要区分运行中的守卫写入与安装器改动。三个角色继承 [agents] 默认模型与推理强度。仅调整这两项无需 sync。确认磁盘安装后提醒用户本人到 Codex 设置 → Hooks 或 CLI /hooks 审核并信任，更新后可能需复审。建议新开会话验证。不要以 status 或文件存在证明 Hook 已生效。
+汇报来源、版本、执行的命令和退出码、差异、全部警告、错误与未验证项。自动下载时附提交号，本地包说明跳过下载的原因。仅报告检查结果，隐藏凭据、个人内容、模型值、Hook 命令和文件正文。
 ```
 
 ## 2. 按旧版项目清单清理
 
-用于清理 v1/v2 旧版安装登记在旧清单里的项目级配置，与日常全局安装分开，也不涉及 Codex Hook 或子代理接口 V1/V2。从 v3.0、v3.1 或 v3.2.x 升级到 v3.3.1 沿用全局安装，不产生项目残留，无需执行本节。清理只依据旧清单，不扫描其他项目，不读取 config.toml，只需 Node.js 18+，无需 `npm install` 或额外解释器。
-
-复制下面整段内容发送给 Agent。
+仅在曾安装项目级 v1/v2 时使用。若缺少清单，见[单目录预览与清理](../docs/guide.md#预览和执行)。从 v3.3.0 等全局版升级时无需此操作。
 
 ```text
-固定仓库地址（HTTPS）：https://github.com/qq540491950/codex-kit.git
-请用 v3.3.1 的 cleanup --all 按旧版项目清单清理 v1/v2 曾安装在项目中的托管配置。这与日常安装分开，不安装、不更新、不卸载全局规则、角色或 Hook，不修改 config.toml、CC Switch、multi_agent_v2、个人规则、全局角色或 Hook。下文 kit 指用 node 运行已选定配置包目录中的 scripts/codex-kit.mjs，调用时写出该目录的绝对路径。只需 Node.js 18+，无需 npm install 或额外解释器。只调用脚本，不手工删除文件或目录，不改业务文件与项目 AGENTS.md，不执行 git add、git commit、git push。
+请用 codex-kit v3.3.1 按旧版清单清理 v1/v2 的项目级托管内容。只处理已登记项目及对应清单记录，不扫描其他项目，不修改全局安装、config.toml、个人规则、项目 AGENTS.md、业务文件或自定义 Hook。不要手工删文件或执行 git add、git commit、git push。
 
-1. 检查环境、选定并校验可信来源与版本
-   - 运行前先确认本机 Node.js 18+（执行 node --version）。自动下载或更新配置包时需确认 Git 可用（执行 git --version）。本地包本身无需 Git 或 commit；旧清单中的 Git 项目仍需 Git 用于只读查询与核对。
-   - 优先使用本次对话中用户明确指定且可信的本地配置包；没有时使用下面的自动拉取目录，从固定仓库获取。当前工作目录不会自动作为候选。
-   - 自动拉取目录取 CODEX_SUBAGENT_KIT_DIR 的非空值，未设置时为 ~/.codex/codex-kit-repo（Windows 为 %USERPROFILE%\.codex\codex-kit-repo），父目录不存在时先创建。目录不存在时执行 git clone --branch main https://github.com/qq540491950/codex-kit.git 到该目录。目录已存在时先确认它是 Git 仓库、git -C 目录 rev-parse --show-toplevel 等于选定目录本身、git -C 目录 symbolic-ref --short HEAD 为 main、origin 为该固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）且 status --porcelain 为空，再执行 git -C 目录 pull --ff-only origin main；不是 Git 仓库、仓库根或 origin 不符、分支不是 main、有本地改动或拉取失败时保留现场、停止汇报，不运行脚本。无论首次 clone 还是复用更新，之后统一校验：git -C 目录 remote get-url origin 为该固定 HTTPS 地址，git -C 目录 rev-parse --show-toplevel 等于选定目录本身，git -C 目录 rev-parse HEAD 等于 git -C 目录 rev-parse origin/main，且 git -C 目录 status --porcelain 为空。任一不满足（例如本地有额外提交或工作区不干净）即保留现场，不运行脚本并汇报。
-   - 来源确认后读取并校验 package.json：name 为 codex-subagent-kit 且 version 为 3.3.1。不满足时不要运行脚本：来自自动拉取说明远端可能尚未发布 v3.3.1，停止汇报并保持现有安装，不运行旧脚本、不手工改版本；来自用户指定本地包则提示改用可信的 v3.3.1 配置包，不手工改版本，不运行旧版本脚本。离线可信本地包可直接使用，本身无需 Git 或 commit。
-   - package.json 通过后运行 kit --help：首行须以 codex-kit v3.3.1 · 开头，且包含 cleanup --all。首行不符或执行失败时停止汇报。
+1. 检查来源和运行环境
+先确认 Node.js 18+（node --version）。优先使用本次对话中用户明确指定的可信本地包，可离线使用，无需 Git 或 commit 来验证本地包本身。不得仅凭当前目录存在同名脚本就信任它。
+没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空，再执行 git pull --ff-only origin main。克隆或更新后重新核对以上四项，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
+核对 package.json 的 name 为 codex-subagent-kit、version 为 3.3.1 后才可运行脚本。下文 kit 表示用 node 调用该包 scripts/codex-kit.mjs 的绝对路径。kit --help 必须返回 0，首行以 codex-kit v3.3.1 · 开头，且列出 cleanup --all。不符则停止，不能改版本号。清理任何可访问的目录都需要 Git，即使目标为非 Git 目录，脚本也会调用 Git 判断仓库归属。正式预览前检查 git --version。
 
 2. 预览与记录
-   - 执行 kit cleanup --all --dry-run，记录旧清单中的初始项目列表、本次预览中可访问的目录、删除与保留项，以及不可用路径的警告。旧清单默认在 CODEX_HOME/codex-kit-projects.json，未设 CODEX_HOME 时为 ~/.codex，设 CODEX_KIT_REGISTRY 时用该路径。
-   - 正式清理前，逐一对预览中可访问的目录记录现状。确认位于 Git 仓库内（向上查找 .git 目录或文件）的目录才执行 git status --porcelain 并记录，非 Git 目录明确记为非 Git，不对其运行 git 命令。记录项目 AGENTS.md、AGENTS.override.md、AGENTS.local.md、.codex/agents 的存在性与内容哈希，Git 仓库另用 git -C 目录 rev-parse --git-path info/exclude 与 --git-path hooks 定位，再记录 info/exclude 与 post-merge、post-checkout、post-rewrite 三个 Git 钩子。
-   - 清单无法识别、托管内容被手改、标记块不完整或 Git 已跟踪候选文件时立即停止并汇报错误与文件，不改写清单，不追加 --help 未列出的参数。若脚本提示某目录不存在并继续处理其他项目，记录该警告和保留的清单记录，单独汇报，不对该路径执行后续清理或复查。
+全局目录为 CODEX_HOME，未设置时用 ~/.codex。路径先解析为绝对路径。清单优先取 CODEX_KIT_REGISTRY，默认是全局目录下的 codex-kit-projects.json。先记录清单路径和初始目标，再执行 kit cleanup --all --dry-run。不存在清单或没有项目时不要自行寻找项目。空清单可能会被脚本移除。
+记录预览的变更、保留项及跳过的缺失目录。缺失目录保留清单记录，勿创建或复查。非零退出码、无效清单、已被 Git 跟踪的候选文件、手改的托管内容、标记残缺、链接或非目录目标均须停止，保留现场并汇报。
+逐一记录可访问项目的 AGENTS.md、AGENTS.override.md、AGENTS.local.md、.codex/agents 的存在性和哈希。用 git rev-parse --show-toplevel 判断仓库归属。确认是非 Git 目录后跳过其余 Git 检查。其他 Git 错误不可当作非仓库。
+Git 项目先记录 git status --porcelain，再用 git rev-parse --git-common-dir 和 git rev-parse --git-dir 定位，返回的相对路径从项目目录解析。记录公共目录的 info/exclude 和 hooks/ 下 post-merge、post-checkout、post-rewrite。不要沿 core.hooksPath 检查或修改自定义钩子。Worktree 注意区分 worktree:<工作树根目录名> 和子目录后缀，保留其他目标的标记。
 
 3. 正式清理
-   - 预览无中止错误时执行 kit cleanup --all。脚本只移除哈希校验通过的 v1/v2 托管项，业务文件、项目自己的 AGENTS.md、自定义规则、Git 钩子与忽略文件原有内容均须保持不变。
-   - 因 Git 已跟踪文件等保护中止时停止并汇报。修改受跟踪文件需用户另行明确授权，未授权前不得改动受跟踪文件，也不执行破坏性 Git 操作。
+只在预览成功、清单和目标未变且变更范围符合预期时执行 kit cleanup --all。脚本只移除通过校验的旧托管文件、对应旧标记块和由此变空的目录，并更新清单。不要强制删除、替换项目业务文件或改动暂存区。失败时记录退出码并停止。
 
-4. 检查与汇报
-   - 清理后仅对预览中可访问的目录逐项目重新采集上述信息并对比，确认只有旧托管项被移除，原有未提交改动、业务文件与自定义内容不变，非 Git 目录仍按非 Git 记录，已跳过的不可用路径不做清理或复查。
-   - 对预览中每个可访问目录，在项目目录内执行 kit cleanup . --dry-run，确认没有待删除或待更新项。存在残留时汇报具体路径，不手工删除。
-   - 执行 kit status，记录首行版本（应为 codex-kit v3.3.1 ·）与全局状态，不据此安装或卸载；若因 config.toml 无效报错，如实记录，不改动配置。
-   - 手写残留检查仅限每个可访问项目的 AGENTS.md、.agents/rules/git.md、.agents/skills/git-commit/SKILL.md、.agents/skills/git-push/SKILL.md，不检查全局技能目录。发现主子代理 Git 规则或技能残留时只列出路径与摘要，不修改不删除。
-   - 汇报可信来源与版本校验结果（package.json 3.3.1、--help 首行 codex-kit v3.3.1 ·）、拉取或跳过原因（自动拉取时含当前 commit；使用离线可信本地包且无 Git 时不要求 commit）、旧清单路径、初始项目列表、不可用路径警告及保留记录、预览与清理结果、前后对比、逐项目复核结果、status、仅报告的残留路径，以及全部错误与需另行授权事项。
+4. 复查
+对已处理的每个项目，在其目录用同一个绝对脚本路径执行 kit cleanup . --dry-run，要求退出码 0 且显示“无需修改文件”。对照第 2 步检查实际隐藏文件、标记块、Git 状态及个人内容。批量成功后清单应已移除或仅余跳过的缺失目录，清单原本不存在也属正常。
+仅在已处理项目中检查 AGENTS.md、.agents/rules/git.md、.agents/skills/git-commit/SKILL.md、.agents/skills/git-push/SKILL.md 的手写残留。只报告候选路径和摘要，不删除。
+另行执行 kit status，记录版本和全局状态。cleanup 不解析 config.toml，status 会读取它，后者因无效配置中止时单独报告，不据此重新清理或更改全局安装。
+汇报来源、版本、执行的命令和退出码、差异、全部警告、错误与未验证项。自动下载时附提交号，本地包说明跳过下载的原因。仅报告检查结果，隐藏凭据、个人内容、模型值、Hook 命令和文件正文。
 ```
 
 ## 3. 全局卸载
 
-只卸载本工具写入当前用户全局目录的托管内容。卸载不扫描、不清理任何项目，不读取 config.toml，只需 Node.js 18+，无需 `npm install` 或额外解释器；不会删除用户自己的规则、自定义角色、config.toml、hooks.json 中其他工具的 Hook 项或其他文件。卸载后运行 status 会只读检查 config.toml，若其无效可能报错，但不影响卸载本身。
-
-复制下面整段内容发送给 Agent。
+移除当前用户的全局托管内容。保留配置包和可选的 npm 命令链接。
 
 ```text
-固定仓库地址（HTTPS）：https://github.com/qq540491950/codex-kit.git
-请用 v3.3.1 卸载当前用户全局目录中由 codex-subagent-kit 托管的内容，包括 CODEX_HOME/AGENTS.md 的全局托管块、CODEX_HOME/agents 下的托管角色、本工具写入 hooks.json 的托管 Hook 条目与 codex-kit-guard.cjs。下文 kit 指用 node 运行已选定配置包目录中的 scripts/codex-kit.mjs，调用时写出该目录的绝对路径。只需 Node.js 18+，无需 npm install 或额外解释器。只调用脚本，严禁手工删除 AGENTS.md、agents 目录、hooks.json、codex-kit-alerts.jsonl 或其他文件，不改动用户自己的规则、配置与其他 Hook，不修改 config.toml、CC Switch 或 multi_agent_v2，不触碰业务项目，不执行 git add、git commit、git push，不审核或自动信任 Hook。
+请用 codex-kit v3.3.1 卸载全局托管内容。只通过脚本卸载，不手工删除文件，不清理旧项目或 npm 链接，不改动个人规则和其他 Hook。不修改 config.toml、供应商、CC Switch、multi_agent_v2 或业务项目，不执行 git add、git commit、git push，不代替用户信任 Hook。
 
-1. 检查环境、选定并校验可信来源与版本
-   - 运行前先确认本机 Node.js 18+（执行 node --version）。自动下载或更新配置包时还需确认 Git 可用（执行 git --version）；只使用用户指定的可信本地包且不更新时，不要求 Git，也不要求 commit。
-   - 优先使用本次对话中用户明确指定且可信的本地配置包；没有时使用下面的自动拉取目录，从固定仓库获取。当前工作目录不会自动作为候选。
-   - 自动拉取目录取 CODEX_SUBAGENT_KIT_DIR 的非空值，未设置时为 ~/.codex/codex-kit-repo（Windows 为 %USERPROFILE%\.codex\codex-kit-repo），父目录不存在时先创建。目录不存在时执行 git clone --branch main https://github.com/qq540491950/codex-kit.git 到该目录。目录已存在时先确认它是 Git 仓库、git -C 目录 rev-parse --show-toplevel 等于选定目录本身、git -C 目录 symbolic-ref --short HEAD 为 main、origin 为该固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）且 status --porcelain 为空，再执行 git -C 目录 pull --ff-only origin main；不是 Git 仓库、仓库根或 origin 不符、分支不是 main、有本地改动或拉取失败时保留现场、停止汇报，不运行脚本。无论首次 clone 还是复用更新，之后统一校验：git -C 目录 remote get-url origin 为该固定 HTTPS 地址，git -C 目录 rev-parse --show-toplevel 等于选定目录本身，git -C 目录 rev-parse HEAD 等于 git -C 目录 rev-parse origin/main，且 git -C 目录 status --porcelain 为空。任一不满足（例如本地有额外提交或工作区不干净）即保留现场，不运行脚本并汇报。
-   - 来源确认后读取并校验 package.json：name 为 codex-subagent-kit 且 version 为 3.3.1。不满足时不要运行脚本：来自自动拉取说明远端可能尚未发布 v3.3.1，停止汇报并保持现有安装，不运行旧脚本、不手工改版本；来自用户指定本地包则提示改用可信的 v3.3.1 配置包，不手工改版本，不运行旧版本脚本。离线可信本地包可直接使用，本身无需 Git 或 commit。
-   - package.json 通过后运行 kit --help：首行须以 codex-kit v3.3.1 · 开头，且包含 uninstall。首行不符或执行失败时停止汇报。
+1. 选择可信配置包
+先确认 Node.js 18+（node --version）。优先使用本次对话中用户明确指定的可信本地包，可离线使用，无需 Git 或 commit 来验证本地包本身。不得仅凭当前目录存在同名脚本就信任它。
+没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空，再执行 git pull --ff-only origin main。克隆或更新后重新核对以上四项，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
+核对 package.json 的 name 为 codex-subagent-kit、version 为 3.3.1 后才可运行脚本。下文 kit 表示用 node 调用该包 scripts/codex-kit.mjs 的绝对路径。kit --help 必须返回 0，首行以 codex-kit v3.3.1 · 开头，且列出 uninstall 和 status。任何核验不符则停止，不能改版本号。
 
 2. 卸载前记录
-   - 记录 CODEX_HOME/AGENTS.md 是否存在及其托管块外内容的 SHA-256 哈希，记录 AGENTS.override.md 是否存在且非空，记录 CODEX_HOME/config.toml 与 CODEX_HOME/agents 下自定义角色文件的存在性和 SHA-256 哈希（自定义角色指三个托管角色名之外的文件），并记录 CODEX_HOME/hooks.json 是否存在及其中非本工具的 Hook 项，以及 codex-kit-guard.cjs、codex-kit-guard.state.json、codex-kit-alerts.jsonl 是否存在，告警文件另记 SHA-256 哈希（仅含时间与事件名，64 KiB 停写，卸载保留）。未设 CODEX_HOME 时为 ~/.codex。
-   - 只记录并比较存在性与哈希，不展示或汇报真实配置值、模型名、个人规则、Hook 命令或角色内容。卸载本身不读取 config.toml，即使其无效或缺失也不阻止卸载。
+全局目录为 CODEX_HOME，未设置时用 ~/.codex。路径先解析为绝对路径。记录 AGENTS.md 是否存在及托管块外个人内容的 SHA-256，按脚本边界排除完整托管块和其结束标记后的一个换行，保留 BOM 与原换行。记录 AGENTS.override.md 是否非空、config.toml 和 agents/ 下自定义角色（含同名非托管文件）的存在性与哈希。记录 hooks.json 是否存在及非本工具 Hook 项以便按 JSON 语义比较。记录 codex-kit-guard.cjs、codex-kit-guard.state.json 和 codex-kit-alerts.jsonl 的存在性，已有告警文件另记哈希。
+记录时只做本地比对，不输出文件内容。uninstall 本身不解析 config.toml。非空 AGENTS.override.md、无效配置和同名非托管角色不阻止卸载。
 
 3. 预览与卸载
-   - 执行 kit uninstall --dry-run，记录每个将更新或删除的路径与保留提示，无报错再执行 kit uninstall。
-   - 脚本只移除 AGENTS.md 中的全局托管块（块外个人规则保留，仅当 AGENTS.md 原本不存在且移除后为空时才删除该文件）、哈希校验通过的托管角色 researcher.toml、implementer.toml、tester.toml、本工具写入 hooks.json 的托管 Hook 条目、codex-kit-guard.cjs 与 codex-kit-guard.state.json；codex-kit-alerts.jsonl 原样保留，不删除。agents 等目录仅在为空时移除。hooks.json 中其他工具或用户自己的 Hook 项、自定义角色、AGENTS.override.md、config.toml 及其他用户文件保留。
-   - 托管块或角色被修改、Hook 状态异常、报错或提示冲突时立即停止并原样汇报文件与错误，不手工删除或改写，不追加 --help 未列出的参数。
+执行 kit uninstall --dry-run，检查退出码、预览与保留项。仅当退出码为 0 且变更限于托管内容时执行 kit uninstall。遇到手改的托管文件、Hook 冲突或错误时停止并如实汇报，不强制删除。
 
-4. 验证与汇报
-   - 执行 kit status，首行应以 codex-kit v3.3.1 · 开头。若因全局非空 AGENTS.override.md 提示遮蔽 AGENTS.md，记录该提示并直接检查 AGENTS.md、三个角色与托管 Hook 的实际状态，不依赖状态行。若 status 因 config.toml 无效报错，如实汇报该限制，不据此宣称已卸载或未安装。无此类问题时确认输出“全局状态：未安装”，其他状态如实汇报。若提示“发现旧版项目清单”，只汇报并说明可用第 2 节清理，不执行 cleanup。
-   - 卸载后重新计算并对比第 2 步记录：config.toml 与自定义角色未变，AGENTS.md 托管块外的个人内容与记录哈希一致或按上一步被正常删除，hooks.json 中原有其他 Hook 项按 JSON 语义保留而托管条目已移除，codex-kit-guard.cjs 与 codex-kit-guard.state.json 已移除，codex-kit-alerts.jsonl 保留且哈希未变，AGENTS.override.md 等其他用户文件未变。只核对条目与保留情况，不输出 Hook 命令或敏感内容。
-   - 汇报可信来源与版本校验结果（package.json 3.3.1、--help 首行 codex-kit v3.3.1 ·）、拉取或跳过原因（自动拉取时含当前 commit；使用离线可信本地包且无 Git 时不要求 commit）、执行的命令、更新与删除的文件、保留项、存在性与哈希对比、status 提示与全部警告，不输出个人内容或模型值。提醒新开或重开 Codex 会话使卸载生效。
+4. 验证
+检查 AGENTS.md 托管块、三个托管角色、本工具的 PreToolUse 和 PreModelRequest 条目、codex-kit-guard.cjs、codex-kit-guard.state.json 已移除。只移除由此变空的角色目录。仅当规则文件原本不存在且删块后为空时才删除它。
+对比第 2 步的个人内容哈希和存在性。config.toml、AGENTS.override.md、自定义及同名非托管角色、已有 codex-kit-alerts.jsonl 应保留，hooks.json 中非托管条目按 JSON 语义保留。
+执行 kit status，正常时要求退出码 0、首行以 codex-kit v3.3.1 · 开头、目录正确且显示“全局状态：未安装”。若非空 AGENTS.override.md 遮蔽规则或 config.toml 无效使 status 失败，分别汇报卸载命令、文件核验和状态检查受阻的情况。不能只凭状态检查报错判定卸载成败。发现旧清单只记录，不执行 cleanup。提醒用户新开会话。
+汇报来源、版本、执行的命令和退出码、差异、全部警告、错误与未验证项。自动下载时附提交号，本地包说明跳过下载的原因。仅报告检查结果，隐藏凭据、个人内容、模型值、Hook 命令和文件正文。
+```
+
+## 4. 只读检查全局安装
+
+适合日常巡检、升级前确认版本或排查命令路径。无需联网或授权写入。
+
+```text
+请只读检查本机 codex-kit v3.3.1 全局安装。不联网、不下载、不更新、不写任何文件，不安装、不同步、不清理、不卸载、不派子代理、不触发验证请求、不执行 Git 写操作、不审核或信任 Hook。
+
+1. 全局目录为 CODEX_HOME，未设置时用 ~/.codex。路径先解析为绝对路径。先执行 node --version 确认 Node.js 18+。优先使用用户指定的可信本地配置包。否则只检查 CODEX_SUBAGENT_KIT_DIR、默认 ~/.codex/codex-kit-repo 或全局 codex-kit 命令实际指向的已知可信包。若存在多个版本，说明各自来源与路径，不能仅因当前目录有同名文件就信任它。没有可信包时只核对可见文件，标明版本或完整性无法确认，禁止自动拉取。
+2. 核对 package.json 的 name 为 codex-subagent-kit、version 为 3.3.1 后才可运行脚本。下文 kit 表示用 node 调用该包 scripts/codex-kit.mjs 的绝对路径。kit --help 必须返回 0，首行以 codex-kit v3.3.1 · 开头并列出 status。来源或版本不符时停止脚本检查，仅报告差异，不执行未知版本。
+3. 来源和版本核验通过后，只执行 kit status 作为安装检查。记录退出码、首行版本、全局目录、规则块、researcher、implementer、tester、hooks.json、codex-kit-guard.cjs、codex-kit-guard.state.json、默认设置是否配置及警告。检查非空 AGENTS.override.md、同名非托管角色、PreToolUse 和 PreModelRequest 条目。仅核对存在性、托管标记与状态，告警文件可不存在。若配置无效或检查报错，保留原始退出码，禁止手工解析或输出配置内容。
+4. 只有退出码 0 且显示“全局状态：已安装（完整且最新）”才报告磁盘完整。“全局状态：未安装”也可能返回 0。“不完整或需要同步”或配置错误应逐项说明，缺少状态行时报告检查受阻。旧清单提示仅代表路径存在。不要从文件推断 Hook 已信任、已生效或模型路由正确。
+5. 汇报版本、检查结果、警告和建议，不执行修复。不得输出真实模型名、供应商、配置内容、Hook 命令、凭据或个人规则。
+```
+
+## 5. 新会话运行验证
+
+在新开的 Codex 会话内使用。只验证一个只读角色的实际运行。可配合用户已经完成的 Hook 审核检查运行证据。
+
+```text
+请在当前新会话中验证 codex-kit v3.3.1 的协作规则和角色。仅做只读验证，不修改文件、配置或 Git 状态，不安装、不卸载、不运行清理、不审核或信任 Hook。不得输出具体模型值、个人规则原文、凭据、配置或日志正文。
+
+1. 主代理先检查当前可用的角色和派单接口，说明是否发现 researcher、implementer、tester。若缺少 researcher 或没有独立派单能力，报告受阻，禁止改用其他角色、修改配置或假装验证成功。
+2. 只新建一个独立上下文的 researcher。按实际接口二选一设置 fork_context: false 或 fork_turns: "none"，不传不支持字段，省略 model 和 reasoning_effort。不得恢复旧线程，不派其他角色。
+3. 请 researcher 只读当前生效的全局规则和当前项目适用指引，不递归派单。用不超过 5 行说明谁负责最终验收和 Code Review、S 级默认由谁实现及项目例外如何处理、M 级通常同时保持多少活跃子代理、纯问答是否派单。附必要的文件名和行号，不复制规则正文。
+4. 主代理核对回答、独立上下文及实际派单参数，结束后关闭该子代理。分别报告角色可发现性、researcher 实际执行结果、规则理解和未验证项。未运行的 implementer、tester 不宣称执行成功。
+5. 仅引用已有可见证据说明 Hook 信任、事件触发和模型路由，无法确认时标为未验证。不得故意尝试 resume_agent 或显式指定模型来测试拦截。只凭回答、磁盘状态或界面标签无法确认路由，必要时提醒用户核对实际请求和用量。
 ```
