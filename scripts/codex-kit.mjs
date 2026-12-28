@@ -13,7 +13,7 @@ const home = path.resolve(process.env.CODEX_HOME?.trim() || path.join(os.homedir
 const agents = path.join(home, 'agents');
 const instructions = path.join(home, 'AGENTS.md');
 const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-const release = 'v' + String(version).split('.').slice(0, 2).join('.');
+const release = 'v' + String(version);
 const hookNotice = '托管 Hook 仅落盘：两条 Hook 需在 Codex 中审核并信任后才会生效，本工具无法确认其是否已生效。';
 const help = `codex-kit ${release} · 当前用户全局协作规则、角色与托管 Hook
 
@@ -86,7 +86,7 @@ function runGlobal(command, dryRun) {
     console.warn('提示：全局 AGENTS.md 超过 32 KiB，请核对实际加载的指令。');
   }
 
-  // Uninstall never parses config.toml, so it works without Python or a valid config.
+  // Uninstall never parses config.toml, so it works even with an invalid config.
   const config = remove ? null : readModelConfig(home);
 
   checkDirectory(agents);

@@ -1,6 +1,6 @@
 # Codex 主子代理协作图文手册（安装 · 验证 · 迁移 · 卸载）
 
-本手册面向团队成员，覆盖 v3.2.0 全局配置的完整流程。v3.2.0 沿用 v3 托管格式（`version=3`），可从 v3.0、v3.1 原地 `install` 或 `sync` 升级。安装只写入当前用户全局目录 `~/.codex`（`CODEX_HOME` 可覆盖），不需要指定任何项目目录。`install`、`sync`、`status` 需要 Node.js 18+ 与 Python 3.11+（标准库 `tomllib` 只读解析 `config.toml`），零 npm 依赖；`uninstall` 不依赖 `config.toml` 或 Python。CC Switch 聚合配置为可选步骤，套件不会强制启用 V2 或修改 CC Switch。
+本手册面向团队成员，覆盖 v3.2.1 全局配置的完整流程。v3.2.1 沿用 v3 托管格式（`version=3`），可从 v3.0、v3.1、v3.2.0 原地 `install` 或 `sync` 升级。所有托管内容均与预期一致时脚本输出“无需修改文件”，不写入文件。安装只写入当前用户全局目录 `~/.codex`（`CODEX_HOME` 可覆盖），不需要指定任何项目目录。运行只需要 Node.js 18+，无需 `npm install`，无需 Python；TOML 解析器 smol-toml 1.9.1 已随包位于 `scripts/vendor/smol-toml/`（含许可证、校验与升级说明）。`uninstall` 不读取 `config.toml`。CC Switch 聚合配置为可选步骤，套件不会强制启用 V2 或修改 CC Switch。
 
 > 截图中的供应商名称、接口地址、内网 IP 与账户金额已做模糊脱敏，实际操作时按本机已添加的供应商选择即可。
 
@@ -8,7 +8,7 @@
 
 ## 一、CC Switch 聚合配置（可选）
 
-不使用 CC Switch 时，按 Codex 默认设置运行。v3.2.0 会只读 `config.toml` 的 `[agents]` 设置：若配置了 `default_subagent_model`（及可选的 `default_subagent_reasoning_effort`），安装脚本会把它们动态写入三个受管角色；未配置时角色保持不绑定并警告。套件不修改 `config.toml`，也不修改 CC Switch、供应商或 `multi_agent_v2` 开关。使用 CC Switch 聚合模式时，角色绑定值与聚合设置可能同时影响实际请求，仍以实际请求与用量统计为准；套件不承诺锁定模型或路由。
+不使用 CC Switch 时，按 Codex 默认设置运行。v3.2.1 会只读 `config.toml` 的 `[agents]` 设置：若配置了 `default_subagent_model`（及可选的 `default_subagent_reasoning_effort`），安装脚本会把它们动态写入三个受管角色；未配置时角色保持不绑定并警告。套件不修改 `config.toml`，也不修改 CC Switch、供应商或 `multi_agent_v2` 开关。使用 CC Switch 聚合模式时，角色绑定值与聚合设置可能同时影响实际请求，仍以实际请求与用量统计为准；套件不承诺锁定模型或路由。
 
 ### 第 1 步 切到聚合模式并添加子代理供应商
 
@@ -45,32 +45,37 @@
 
 `install` 与 `sync` 维护三类托管内容，`status` 只读比较并读取用户配置给出提示。
 
-| 托管内容 | 位置 | v3.2.0 行为 |
+| 托管内容 | 位置 | v3.2.1 行为 |
 | --- | --- | --- |
 | 全局规则块 | `$CODEX_HOME/AGENTS.md` | 只增删 `codex-subagent-kit:begin-global version=3` 到 `end-global` 的托管块，块外个人内容原样保留 |
 | 三个角色 | `$CODEX_HOME/agents/researcher.toml`、`implementer.toml`、`tester.toml` | 首行带 `# codex-subagent-kit:managed version=3` 与哈希。`config.toml` 的 `[agents].default_subagent_model` 有值时，把 `model` 与可选的 `model_reasoning_effort` 写为合法 TOML 并计入哈希；未设置时角色保持不绑定。`researcher` 的只读是职责约束，`sandbox_mode` 不改变宿主沙箱权限 |
 | 两条 Codex Hook 与记录 | `$CODEX_HOME/hooks.json`、`codex-kit-guard.cjs`、`codex-kit-guard.state.json`、`codex-kit-alerts.jsonl` | 合并写入 `PreToolUse` 与 `PreModelRequest` 两条 Hook，非受管条目按 JSON 语义保留；状态文件只记录首次 `hooks.json` 是否存在、是否含 hooks 键、空事件名、格式与校验，不含个人 Hook 快照。仅落盘，需在 Codex 中审核并信任后才会运行，脚本不会自动信任 |
 
-脚本只读解析 `config.toml`，不修改它。读取的字段限于 `[agents].default_subagent_model`、`[agents].default_subagent_reasoning_effort`，以及用于冲突提醒的 `[features].hooks` 与内联 `[hooks]` 事件（忽略 `[hooks.state]`）。不把顶层 `model` 当作子代理默认值；仅当它与 `[agents].default_subagent_model` 相同时，`status` 提示“配置文件中主、子默认模型相同，实际会话可覆盖”，不显示模型值也不阻止安装。调用 Python 时使用 `-I -X utf8` 隔离模式，脚本只接收白名单字段或抽象错误码，不把 `config.toml` 内容发到日志。
+脚本只读解析 `config.toml`，不修改它。读取的字段限于 `[agents].default_subagent_model`、`[agents].default_subagent_reasoning_effort`，以及用于冲突提醒的 `[features].hooks` 与内联 `[hooks]` 事件（忽略 `[hooks.state]`）。不把顶层 `model` 当作子代理默认值；仅当它与 `[agents].default_subagent_model` 相同时，`status` 提示“配置文件中主、子默认模型相同，实际会话可覆盖”，不显示模型值也不阻止安装。脚本通过随包的 smol-toml 1.9.1 直接解析 `config.toml`，只校验并提取上述字段，不执行配置内容；错误信息只含抽象原因与文件路径，不把 `config.toml` 内容发到日志。
 
 脚本不写项目目录，不安装 Git Hook（`.git/hooks` 与本工具的 Codex Hooks 无关），不生成项目清单，不修改 `config.toml`、供应商、CC Switch、`multi_agent_v2` 开关或自定义角色。`install`、`sync`、`status`、`uninstall` 都不访问项目，只有旧版清理 `cleanup` 会进入旧项目目录。
 
 ### 方式 A 用提示词让 Agent 完成（推荐）
 
-复制 [prompts/setup-subagent.md](../prompts/setup-subagent.md) 第 1 节提示词发给能执行终端命令的 Agent。它会先核验可信来源，再取得配置包到 `~/.codex/codex-kit-repo`（`CODEX_SUBAGENT_KIT_DIR` 可覆盖），随后核对包版本与环境（Node.js、Python 3.11+），再运行脚本：先 `--dry-run` 预览再执行，最后校验状态。
+复制 [prompts/setup-subagent.md](../prompts/setup-subagent.md) 第 1 节提示词发给能执行终端命令的 Agent。新用户从空白机器只复制这一段即可：它会检查 Node.js 18+（自动下载或更新配置包时还检查 Git），按固定 HTTPS 仓库首次克隆或校验 `origin`、`main` 与干净工作区后 `pull --ff-only origin main`，到 `~/.codex/codex-kit-repo`（`CODEX_SUBAGENT_KIT_DIR` 可覆盖；也可改用用户指定的可信本地包），核对 `package.json` 版本 3.2.1 与 `--help` 首行，再运行脚本：先 `--dry-run` 预览再执行，最后校验状态。不会自动修改 `config.toml`、CC Switch 或其他个人配置。
 
 ### 方式 B 手动命令
 
-以下命令在配置包目录执行。
+以下为手动安装与更新步骤，在配置包目录执行；不需要 `npm install` 或额外解释器，直接使用 Node.js 18+ 运行脚本。
 
 ```bash
-# 首次克隆（已克隆可跳过）
-git clone https://github.com/qq540491950/codex-kit.git ~/.codex/codex-kit-repo
+# 确认 Node.js 18+（自动下载或更新配置包时还需 Git）
+node --version
+# 首次克隆（已克隆可跳过）；应位于 main 且 origin 为固定 HTTPS 仓库
+git clone --branch main https://github.com/qq540491950/codex-kit.git ~/.codex/codex-kit-repo
 cd ~/.codex/codex-kit-repo
-# 更新配置包
-git pull --ff-only
+# 更新配置包前确认工作区干净、分支 main、origin 正确，再快进到 origin/main
+git status --porcelain
+git symbolic-ref --short HEAD
+git remote get-url origin
+git pull --ff-only origin main
 
-# 先确认来源可信，package.json 的 version 为 3.2.0，--help 首行以 codex-kit v3.2 · 开头
+# 先确认来源可信，package.json 的 version 为 3.2.1，--help 首行以 codex-kit v3.2.1 · 开头
 node scripts/codex-kit.mjs --help
 node scripts/codex-kit.mjs install --dry-run
 node scripts/codex-kit.mjs install
@@ -82,7 +87,7 @@ node scripts/codex-kit.mjs sync
 node scripts/codex-kit.mjs status
 ```
 
-核对 `package.json` 的 `name` 为 `codex-subagent-kit`、`version` 为 `3.2.0` 后再运行脚本。`--help` 首行应以 `codex-kit v3.2 · ` 开头，`status` 首行同样以 `codex-kit v3.2 · ` 开头，帮助里只有全局命令和旧版 `cleanup`。若远端尚未发布 v3.2.0，自动拉取后版本核验会失败：停止并保持现有安装，改用用户明确指定的可信本地 v3.2.0 配置包，不要运行其他版本。`sync` 只使用当前本地模板，不负责拉取远端。在配置包目录执行一次 `npm link` 后，可以把 `node scripts/codex-kit.mjs` 简写为 `codex-kit`。Windows 下 `~/.codex` 对应 `%USERPROFILE%\.codex`，设置了 `CODEX_HOME` 时只操作该目录。
+核对 `package.json` 的 `name` 为 `codex-subagent-kit`、`version` 为 `3.2.1` 后再运行脚本。`--help` 首行应以 `codex-kit v3.2.1 · ` 开头，`status` 首行同样以 `codex-kit v3.2.1 · ` 开头，帮助里只有全局命令和旧版 `cleanup`。若远端尚未发布 v3.2.1，自动拉取后版本核验会失败：停止并保持现有安装，改用用户明确指定的可信本地 v3.2.1 配置包，不要运行旧脚本或手工改版本号。`sync` 只使用当前本地模板，不负责拉取远端。手动安装不要求 `npm link`：直接运行 `node scripts/codex-kit.mjs` 即可，无需 `npm install` 或额外解释器。只有想使用 `codex-kit` 短命令时，才在配置包目录可选执行 `npm link`；如果之后移动或重新克隆了配置包目录，需要在新目录重新执行一次 `npm link`，否则短命令仍指向旧位置。Windows 下 `~/.codex` 对应 `%USERPROFILE%\.codex`，设置了 `CODEX_HOME` 时只操作该目录。
 
 ### 模型动态绑定与防静默降级
 
@@ -93,8 +98,9 @@ node scripts/codex-kit.mjs status
 | 修改或新增默认模型、推理设置 | `status` 显示角色“需要同步”，执行 `sync` 刷新角色；脚本不修改 `config.toml` |
 | 角色已固定模型，随后 `config.toml` 移除了 `default_subagent_model` | `install`/`sync` 拒绝静默降级并保持原状；`status` 报告需要同步并警告。确需解除固定时按提示先 `uninstall` 再 `install` |
 | 顶层 `model` 与 `[agents].default_subagent_model` 相同 | 仅 `status` 提示“配置文件中主、子默认模型相同，实际会话可覆盖”，不展示模型值，不阻止安装 |
-| `config.toml` 无效、字段类型不符或缺少 Python 3.11+ | 报抽象错误并在写入前中止，不修改任何文件；`uninstall` 不依赖 TOML，仍可执行 |
+| `config.toml` 无效或字段类型不符 | 报抽象错误并在写入前中止，不修改任何文件；`uninstall` 不读取它，仍可执行 |
 | `[features].hooks = false` 或已有内联 `[hooks]` 事件 | 提醒冲突并保留 `config.toml`；`[hooks.state]` 只是状态记录，不计为冲突 |
+| 从 v3.0、v3.1 或 v3.2.0 升级到 v3.2.1 | 直接运行 `install` 或 `sync`，沿用 `version=3`，不需要先卸载或清理 |
 
 不要手工编辑受管角色中的模型字段。模型或推理设置变更的唯一入口是用户自己的 `config.toml` 加 `codex-kit sync`。套件不在模板或规则中硬编码具体模型值。
 
@@ -110,7 +116,7 @@ node scripts/codex-kit.mjs status
 
 | 输出 | 含义 | 处理 |
 | --- | --- | --- |
-| `status` 首行 `codex-kit v3.2 · 全局目录 …` | 正在运行的脚本版本 | 不是以 `codex-kit v3.2 · ` 开头或版本不是 3.2.0 时先更新或改用可信的 v3.2.0 配置包 |
+| `status` 首行 `codex-kit v3.2.1 · 全局目录 …` | 正在运行的脚本版本 | 不是以 `codex-kit v3.2.1 · ` 开头或版本不是 3.2.1 时先更新配置包或改用可信的 v3.2.1 配置包 |
 | `全局状态：已安装（完整且最新）` | 规则块、三个角色与托管 Hook 都已落盘且与当前模板一致 | 仍需在 Codex 中审核并信任 Hook；状态不代表 Hook 已生效 |
 | `全局状态：不完整或需要同步`（退出码 1） | 缺少角色或 Hook、模板已更新、`config.toml` 默认模型变更、固定模型被移除，或存在同名非托管文件 | 按逐项输出与警告处理，通常执行 `sync`；被移除固定模型时先看警告 |
 | `全局状态：未安装` | 没有本工具的托管内容 | 执行 `install` |
@@ -121,7 +127,7 @@ node scripts/codex-kit.mjs status
 | `AGENTS.md 超过 32 KiB` 提示 | 全局规则文件偏大 | 精简个人全局指引，或核对实际加载的指令 |
 | `发现旧版项目清单` 提示 | 本机还留有 v1/v2 清单文件 | 见第五节 |
 
-脚本在写入前完成冲突与配置检查，发现问题会整体中止并保留现场。`install` 与 `sync` 遇到非空全局 `AGENTS.override.md`、`agents/` 下同名非托管角色、无效 `config.toml`、缺少可用 Python、托管块或角色被手工改过、托管标记异常、目标不是普通文件等情况时会中止。`uninstall` 不被非空 override、同名非托管角色或无效 `config.toml` 阻止，会保留它们并卸载托管内容；被改动的托管文件仍会让卸载中止。
+脚本在写入前完成冲突与配置检查，发现问题会整体中止并保留现场。运行前请先用 `node --version` 确认 Node.js 18+，脚本不代查系统运行时版本。`install` 与 `sync` 遇到非空全局 `AGENTS.override.md`、`agents/` 下同名非托管角色、无效 `config.toml`、托管块或角色被手工改过、托管标记异常、目标不是普通文件等情况时会中止。`uninstall` 不被非空 override、同名非托管角色或无效 `config.toml` 阻止，会保留它们并卸载托管内容；被改动的托管文件仍会让卸载中止。
 
 ---
 
@@ -142,7 +148,7 @@ node scripts/codex-kit.mjs status
 分清以下各项，避免把界面显示或文件内容当作路由结论。
 
 1. **模型标签**：会话或子代理标题旁的模型标签只反映界面当前状态，不能单独证明子代理请求实际使用的模型。
-2. **实际代理请求与动态绑定**：v3.2.0 会把 `config.toml` 的 `[agents].default_subagent_model` 与可选推理设置写入受管角色，作为子代理的显式角色默认值。修改配置后须运行 `sync` 才更新角色；未配置默认模型时角色保持不绑定并警告。角色固定值仍可能被会话显式调用、客户端聚合配置或宿主覆盖，套件不承诺锁定模型或路由。以客户端「用量统计」或实际请求记录为准。
+2. **实际代理请求与动态绑定**：v3.2.1 会把 `config.toml` 的 `[agents].default_subagent_model` 与可选推理设置写入受管角色，作为子代理的显式角色默认值。修改配置后须运行 `sync` 才更新角色；未配置默认模型时角色保持不绑定并警告。角色固定值仍可能被会话显式调用、客户端聚合配置或宿主覆盖，套件不承诺锁定模型或路由。以客户端「用量统计」或实际请求记录为准。
 3. **上下文压缩**：压缩后路由是否变化因客户端与配置而异，规则不承诺锁定模型。压缩后继续任务，用摘要交接新线程更可控。
 4. **恢复与续派**：V1 接口在线续派用 `send_input`，`resume_agent` 只用于恢复旧线程；V2 接口续派用 `followup_task` 等接口，没有 `resume_agent`，`send_input` 不是 V2 续派接口。隔离实测中，V1 重启父进程后用 `resume_agent` 恢复、再用 `send_input` 续派，子线程 ID 不变但子请求模型可从 B 切回 A；V2 退出进程后 `exec resume` 父线程并用 `followup_task` 续派同一子线程仍为 B（见下方隔离实测）。规则因此要求 V1 不调用 `resume_agent` 等恢复，V2 只使用实际可用接口；对已关闭、失联或宿主重启后无法确认模型的旧线程，先核实已落盘结果和在途写入，确需继续且无冲突时用摘要新建独立子代理。
 5. **Hook 的作用与边界**：`PreToolUse` 在信任后拦截 V1 `resume_agent` 恢复，配置了默认子代理模型时才拦截显式指定其他模型的派单，未配置默认模型时只有恢复拦截、不做模型比较；`PreModelRequest` 每次请求前同步启动本机 Node 观察并记录，短超时且不阻断请求，运行时仍依赖宿主标记与用户信任，不承诺全量审计或锁定。告警文件 `codex-kit-alerts.jsonl` 只记录时间与事件名，达到 64 KiB 后停止写入，卸载时保留。未信任的 Hook 不会运行，`[features].hooks = false` 也会禁用 Hook。Hook 不能替代用量核对，不能保证模型切换在所有路径都被拦住，也不保证实际供应商路由。
@@ -170,7 +176,8 @@ node scripts/codex-kit.mjs status
 | Hook 没有拦截或告警文件没有新记录 | Hook 未审核信任、`hooks.json` 被更新未重审、`[features].hooks = false`、未触发对应事件，或告警文件已达 64 KiB 上限 | 在桌面版“设置 → Hooks”或 CLI `/hooks` 审核信任；核对配置冲突警告；告警文件只记录时间与事件名，达 64 KiB 后停写；不要手改 `codex-kit-alerts.jsonl` 或自动信任 |
 | 找不到 `researcher` / `implementer` / `tester` | 角色未安装、被删除或同名文件冲突 | 运行 `node scripts/codex-kit.mjs status`，执行 `sync`，新开会话 |
 | `status` 提示需要同步或角色保持不绑定 | 默认模型变更、未配置 `[agents].default_subagent_model`、固定模型被移除 | 配置后 `sync`；被移除固定模型时不要手改受管角色，恢复配置或先 `uninstall` 再 `install` |
-| 报错提示 `config.toml` 无效、类型不符或找不到 Python | 配置语法冲突、字段类型不对、Python 低于 3.11 或不可用 | 修正配置或安装 Python 3.11+ 后重试；脚本已中止且未改文件 |
+| 报错提示 `config.toml` 无效或字段类型不符 | 配置语法冲突或字段类型不对 | 按提示修正 `config.toml` 后重新 `sync`；脚本已在写入前中止且未改文件 |
+| 运行前发现 Node.js 未安装或版本低于 18 | 运行环境不满足要求 | 先用 `node --version` 确认 Node.js 18+，不足时升级后重试；无需 `npm install` 或额外解释器 |
 | 全局规则未生效 | 被非空 `AGENTS.override.md` 遮蔽，或 `CODEX_HOME` 不一致 | 核对报错与运行环境，处理遮蔽文件后新开会话 |
 | 只能串行派发子代理 | 并发上限偏小，或已完成子代理未关闭 | 查看 `config.toml` 中 `[agents]` 的 `max_concurrent_threads_per_session`（旧别名 `max_threads`），按需自行调整并重启 Codex；未设置时由 Codex 默认决定 |
 | 旧项目残留 `.codex/agents/implementer.toml` | 尚未清理 v1/v2 项目 | 见第五节 |
@@ -201,7 +208,7 @@ node scripts/codex-kit.mjs status
 
 ## 五、旧版 v1/v2 项目清理
 
-这里清理的是旧版把规则和角色写进项目目录留下的项目级配置，与上文子代理工具接口 V1/V2、Codex Hooks 都不是同一概念。v3 起不再向项目写任何文件；从 v3.0 或 v3.1 升级到 v3.2.0 会更新全局模板与哈希，并按配置写入角色模型、合并托管 Hook，同样不向项目写文件，不产生项目残留，无需清理。更新配置包并完成 `install` 后，旧项目残留按下面的顺序处理。
+这里清理的是旧版把规则和角色写进项目目录留下的项目级配置，与上文子代理工具接口 V1/V2、Codex Hooks 都不是同一概念。v3 起不再向项目写任何文件；从 v3.0、v3.1 或 v3.2.0 升级到 v3.2.1 沿用 `version=3`，按需更新全局模板与哈希、写入角色模型并合并托管 Hook，同样不向项目写文件，不产生项目残留，无需清理。更新配置包并完成 `install` 后，旧项目残留按下面的顺序处理。
 
 ### 1. 按旧清单一次性清理（推荐）
 
@@ -261,14 +268,14 @@ node scripts/codex-kit.mjs uninstall --dry-run
 node scripts/codex-kit.mjs uninstall
 ```
 
-卸载只删除本工具托管的内容，包括 `AGENTS.md` 里的全局标记块、三个托管角色文件、由此变空的 `agents` 目录，以及本工具写入的 Hook 条目与 `codex-kit-guard.cjs`，并移除变空的托管目录。删块后块外内容全部保留，包括安装后新增的个人内容。只有安装前不存在该文件且删块后为空时才会删除 `AGENTS.md`。`hooks.json` 中其他工具或用户自己的 Hook 项按 JSON 语义保留；自定义角色、同名非托管角色、非空 `AGENTS.override.md`、个人其他全局规则与 `config.toml` 都保留。override 与同名非托管角色不阻止卸载，被手工改过的托管文件会让卸载中止。`uninstall` 不读取 `config.toml`，也不依赖 Python，配置无效或缺失仍可卸载。告警文件 `codex-kit-alerts.jsonl` 卸载时原样保留，状态文件 `codex-kit-guard.state.json` 随托管内容移除，具体增删项以 `--dry-run` 预览与实际执行输出为准，不要手工删除或改写托管文件。
+卸载只删除本工具托管的内容，包括 `AGENTS.md` 里的全局标记块、三个托管角色文件、由此变空的 `agents` 目录，以及本工具写入的 Hook 条目与 `codex-kit-guard.cjs`，并移除变空的托管目录。删块后块外内容全部保留，包括安装后新增的个人内容。只有安装前不存在该文件且删块后为空时才会删除 `AGENTS.md`。`hooks.json` 中其他工具或用户自己的 Hook 项按 JSON 语义保留；自定义角色、同名非托管角色、非空 `AGENTS.override.md`、个人其他全局规则与 `config.toml` 都保留。override 与同名非托管角色不阻止卸载，被手工改过的托管文件会让卸载中止。`uninstall` 不读取 `config.toml`，配置无效或缺失仍可卸载。告警文件 `codex-kit-alerts.jsonl` 卸载时原样保留，状态文件 `codex-kit-guard.state.json` 随托管内容移除，具体增删项以 `--dry-run` 预览与实际执行输出为准，不要手工删除或改写托管文件。
 
 ### 卸载前后检查
 
 1. 卸载前记录 `CODEX_HOME/AGENTS.md` 是否存在及其托管块外内容的 SHA-256 哈希，记录 `AGENTS.override.md` 是否存在且非空，记录 `config.toml` 与 `agents/` 下自定义角色文件的存在性和 SHA-256 哈希，并记录 `hooks.json` 是否存在、其中非本工具的 Hook 项，以及 `codex-kit-guard.cjs`、`codex-kit-guard.state.json`、`codex-kit-alerts.jsonl` 是否存在及告警文件哈希。只记录和比较存在性与哈希，不展示真实配置值或个人内容。
 2. 先执行 `uninstall --dry-run`，核对将删除或更新的路径与保留项，再执行 `uninstall`。
 3. 卸载后比较哈希：`config.toml` 与自定义角色应完全未变，`AGENTS.md` 托管块外个人内容应保持原哈希或按规则被正常删除；`hooks.json` 中非本工具的 Hook 项应仍在，本工具的托管条目、guard 脚本与状态文件应已移除，`codex-kit-alerts.jsonl` 保留且哈希未变；其他用户文件未变。
-4. 运行 `node scripts/codex-kit.mjs status`，首行以 `codex-kit v3.2 · ` 开头，全局状态应为“未安装”（存在非空 `AGENTS.override.md` 时可能只提示遮蔽，需按上一步直接核对实际文件与 Hook）。
+4. 运行 `node scripts/codex-kit.mjs status`，首行以 `codex-kit v3.2.1 · ` 开头，全局状态应为“未安装”（存在非空 `AGENTS.override.md` 时可能只提示遮蔽，需按上一步直接核对实际文件与 Hook）。
 
 对应提示词见 [prompts/setup-subagent.md](../prompts/setup-subagent.md) 第 3 节（全局卸载）。
 

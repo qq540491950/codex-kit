@@ -37,7 +37,14 @@ function tree(dir, ignored = []) {
   return result;
 }
 
-function fixture(t) {
+function assertNoPython(env, cwd) {
+  for (const command of ['python', 'python3', 'py']) {
+    const result = spawnSync(command, ['--version'], { env, cwd, encoding: 'utf8', windowsHide: true, timeout: 5000 });
+    assert.equal(result.error?.code, 'ENOENT', `隔离 PATH 中意外可解析 ${command}: ${result.stderr || result.stdout}`);
+  }
+}
+
+function fixture(t, { withoutPython = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-kit-v32-'));
   const project = path.join(root, '业务 仓库');
   const home = path.join(root, '用户 配置');
@@ -46,6 +53,13 @@ function fixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, CODEX_HOME: home, CODEX_KIT_REGISTRY: path.join(home, 'codex-kit-projects.json') };
   for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[key];
+  if (withoutPython) {
+    const emptyPath = path.join(root, '空 PATH');
+    fs.mkdirSync(emptyPath);
+    for (const key of Object.keys(env)) if (/^path$/i.test(key)) delete env[key];
+    env.PATH = emptyPath;
+    assertNoPython(env, project);
+  }
   const options = { env, cwd: project, encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 2 * 1024 * 1024 };
   const run = (...args) => spawnSync(process.execPath, [cli, ...args], options);
   const checked = (expected, ...args) => {
@@ -760,8 +774,8 @@ test('config hook conflicts warn without rewriting config.toml and hooks.state i
   assert.equal(read(stateOnly.config), stateConfig);
 });
 
-test('v3.1 managed version=3 block and roles upgrade in place and apply configured model', t => {
-  const f = fixture(t);
+test('v3.1 managed version=3 block and roles upgrade without Python and apply configured model', t => {
+  const f = fixture(t, { withoutPython: true });
   const prefix = '用户 v3.1 前缀\n';
   const suffix = '用户 v3.1 后缀\n';
   const oldBody = '旧 v3.1 全局规则\n第二行';
@@ -794,4 +808,152 @@ test('v3.1 managed version=3 block and roles upgrade in place and apply configur
   const upgraded = f.snapshot();
   assert.match(f.ok('sync'), /无需修改/);
   assert.deepEqual(f.snapshot(), upgraded);
+});
+
+test('no-Python PATH installs complex TOML, previews and syncs updates, then preserves personal data', t => {
+  const f = fixture(t, { withoutPython: true });
+  const originalRules = '\uFEFF# 个人规则\r\n保留尾部空格  ';
+  const personalHooks = {
+    hooks: {
+      SessionStart: [{ hooks: [{ type: 'command', command: 'echo personal-hook' }] }],
+    },
+  };
+  const customRole = '# personal custom role\r\n';
+  const projectFile = '业务说明.md';
+  const projectText = '项目业务要求\r\n';
+  write(f.rules, originalRules);
+  write(path.join(f.home, 'agents', 'custom.toml'), customRole);
+  write(f.hooks, JSON.stringify(personalHooks, null, 2) + '\n');
+  write(path.join(f.project, projectFile), projectText);
+
+  const model1 = 'inline-$&-"quoted"';
+  const reasoning1 = 'high';
+  const config1 = '\uFEFF# 注释中的键值不能当作配置\r\n' +
+    '"meta"."created" = 1979-05-27T07:32:00Z\r\n' +
+    'local_date = 1979-05-27\r\n' +
+    'notes = """\r\n[agents]\r\ndefault_subagent_model = "multiline-decoy"\r\n"""\r\n' +
+    'agents = { "default_subagent_model" = ' + JSON.stringify(model1) +
+    ', default_subagent_reasoning_effort = ' + JSON.stringify(reasoning1) + ' } # 尾注\r\n';
+  write(f.config, config1);
+
+  const before = f.snapshot();
+  const preview = f.ok('install', '--dry-run');
+  assert.match(preview, /\[预览\] 新建/);
+  assert.match(preview, /未写入任何文件/);
+  assert.deepEqual(f.snapshot(), before, 'install --dry-run 不得写入');
+
+  f.ok('install');
+  for (const role of roles) assertRoleSettings(f.home, role, model1, reasoning1);
+  const rules = read(f.rules);
+  assert.ok(rules.startsWith('\uFEFF'));
+  assert.ok(rules.includes('# 个人规则\r\n保留尾部空格  '));
+  assert.equal(rules.match(/:begin-global/g)?.length, 1);
+  assert.equal(rules.match(/:end-global/g)?.length, 1);
+  assert.doesNotMatch(rules.replaceAll('\r\n', ''), /\n/, '个人规则原有 CRLF 应保留');
+  const mergedHooks = parseJsonText(read(f.hooks));
+  assert.deepEqual(mergedHooks.hooks.SessionStart, personalHooks.hooks.SessionStart);
+  assert.equal(guardHandlers(mergedHooks, 'PreToolUse', f.guard).length, 1);
+  assert.equal(guardHandlers(mergedHooks, 'PreModelRequest', f.guard).length, 1);
+  assert.ok(fs.existsSync(f.guard));
+  assert.equal(read(f.config), config1);
+  assert.equal(read(path.join(f.home, 'agents', 'custom.toml')), customRole);
+  assert.equal(read(path.join(f.project, projectFile)), projectText);
+
+  const installed = f.snapshot();
+  assert.match(f.ok('install'), /无需修改/);
+  assert.match(f.ok('status'), /完整且最新/);
+  assert.match(f.ok('sync'), /无需修改/);
+  assert.deepEqual(f.snapshot(), installed, '重复 install/sync/status 必须幂等');
+
+  const model2 = 'dotted-$&-single';
+  const reasoning2 = 'low';
+  const config2 = '# 更新后的配置\r\n' +
+    'agents.default_subagent_model = "dotted-$&-single"\r\n' +
+    "agents.default_subagent_reasoning_effort = 'low'\r\n";
+  write(f.config, config2);
+  const changed = f.snapshot();
+  const status = f.fail('status');
+  for (const role of roles) assert.match(status, new RegExp(role + '\\.toml\\s+需要同步'));
+  assert.deepEqual(f.snapshot(), changed, 'status 不得写入待同步角色');
+
+  const syncPreview = f.ok('sync', '--dry-run');
+  assert.match(syncPreview, /\[预览\] 更新/);
+  assert.match(syncPreview, /未写入任何文件/);
+  assert.deepEqual(f.snapshot(), changed, 'sync --dry-run 不得写入');
+  f.ok('sync');
+  for (const role of roles) assertRoleSettings(f.home, role, model2, reasoning2);
+  assert.equal(read(f.config), config2);
+  assert.deepEqual(parseJsonText(read(f.hooks)).hooks.SessionStart, personalHooks.hooks.SessionStart);
+  assert.ok(read(f.rules).includes('# 个人规则\r\n保留尾部空格  '));
+  assert.match(f.ok('status'), /完整且最新/);
+  const synced = f.snapshot();
+  assert.match(f.ok('install'), /无需修改/);
+  assert.deepEqual(f.snapshot(), synced);
+
+  f.ok('uninstall');
+  assert.equal(read(f.rules), originalRules);
+  assert.deepEqual(parseJsonText(read(f.hooks)), personalHooks);
+  assert.equal(read(f.config), config2);
+  assert.equal(read(path.join(f.home, 'agents', 'custom.toml')), customRole);
+  assert.equal(read(path.join(f.project, projectFile)), projectText);
+  for (const role of roles) assert.ok(!fs.existsSync(f.role(role)));
+});
+
+test('no-Python PATH installs model-free roles without config.toml and stays idempotent', t => {
+  const f = fixture(t, { withoutPython: true });
+  assert.ok(!fs.existsSync(f.config));
+  assert.match(f.ok('status'), /未安装/);
+  const empty = f.snapshot();
+  const preview = f.ok('install', '--dry-run');
+  assert.match(preview, /\[预览\] 新建/);
+  assert.match(preview, /未写入任何文件/);
+  assert.deepEqual(f.snapshot(), empty);
+
+  const output = f.ok('install');
+  assert.match(output, /警告[^\n]*未找到/);
+  assert.ok(!fs.existsSync(f.config), 'install 不应创建 config.toml');
+  for (const role of roles) assertRoleSettings(f.home, role, null, null);
+  assert.ok(fs.existsSync(f.hooks));
+  assert.ok(fs.existsSync(f.guard));
+  assert.match(f.ok('status'), /完整且最新/);
+  const installed = f.snapshot();
+  assert.match(f.ok('install'), /无需修改/);
+  assert.match(f.ok('sync'), /无需修改/);
+  assert.deepEqual(f.snapshot(), installed);
+});
+
+test('no-Python TOML errors never leak configured values or leave partial writes', t => {
+  const f = fixture(t, { withoutPython: true });
+  write(f.rules, '# personal-rules-before-error\n');
+  write(f.config, agentsConfig('installed-model', 'high'));
+  f.ok('install');
+  const installedRoles = roles.map(role => read(f.role(role)));
+  const invalid = [
+    ['duplicate agent key',
+      '[agents]\ndefault_subagent_model = "private-model-canary-A"\ndefault_subagent_model = "private-model-canary-B"\n'],
+    ['table key conflict',
+      'agents = "private-model-canary-A"\n[agents]\ndefault_subagent_model = "private-model-canary-B"\n'],
+    ['dotted key and table header conflict',
+      'agents.default_subagent_model = "private-model-canary-A"\n[agents]\ndefault_subagent_reasoning_effort = "low"\n'],
+    ['inline table redefinition',
+      'agents = { default_subagent_model = "private-model-canary-A" }\n[agents]\ndefault_subagent_reasoning_effort = "low"\n'],
+    ['duplicate agent table',
+      '[agents]\ndefault_subagent_model = "private-model-canary-A"\n[agents]\ndefault_subagent_reasoning_effort = "low"\n'],
+    ['date value is not agent table', 'agents = 1979-05-27\n'],
+    ['array value is not agent table', 'agents = [1979-05-27]\n'],
+    ['multiline model value', '[agents]\ndefault_subagent_model = """\nprivate-model-canary-newline\n"""\n'],
+  ];
+
+  for (const [label, body] of invalid) {
+    write(f.config, '# private-comment-canary\n' + body);
+    const before = f.snapshot();
+    for (const command of ['status', 'install', 'sync']) {
+      const output = f.fail(command);
+      assert.match(output, /config\.toml/, label + ' ' + command);
+      assert.doesNotMatch(output, /private-(?:comment|model)-canary/, label + ' 泄露配置值');
+      assert.doesNotMatch(output, /ReferenceError|TypeError|undefined/, label + ' ' + command);
+      assert.deepEqual(f.snapshot(), before, label + ' ' + command + ' 不得半写入');
+    }
+    for (const [index, role] of roles.entries()) assert.equal(read(f.role(role)), installedRoles[index]);
+  }
 });

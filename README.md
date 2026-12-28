@@ -1,19 +1,19 @@
-# Codex 主代理与子代理协作配置包（全局版 v3.2）
+# Codex 主代理与子代理协作配置包（全局版 v3.2.1）
 
-本目录是配置包，可克隆到本机任意位置使用。`scripts/codex-kit.mjs`（Node.js 18+，零 npm 依赖）把协作规则、三个子代理角色与托管 Hook 写入当前用户的全局目录 `~/.codex`，可用环境变量 `CODEX_HOME` 指向其他全局目录。安装不需要指定目标项目，不会在项目目录里生成或改动文件。
+本目录是配置包，可克隆到本机任意位置使用。`scripts/codex-kit.mjs`（Node.js 18+，无需 `npm install`，无需 Python）把协作规则、三个子代理角色与托管 Hook 写入当前用户的全局目录 `~/.codex`，可用环境变量 `CODEX_HOME` 指向其他全局目录。安装不需要指定目标项目，不会在项目目录里生成或改动文件。
 
-v3.2.0 沿用 v3 托管格式（`version=3`），可从 v3.0、v3.1 原地 `install` 或 `sync`，不新增命令。新变化包括：
+v3.2.1 沿用 v3 托管格式（`version=3`），可从 v3.0、v3.1、v3.2.0 原地 `install` 或 `sync`，不新增命令。TOML 由随包的 smol-toml 1.9.1（`scripts/vendor/smol-toml/`，含 `LICENSE`、校验与升级说明）直接解析。脚本只改动确有差异的托管内容，所有托管内容均与预期一致时输出“无需修改文件”，不写入文件。主要行为：
 
-- `install`、`sync`、`status` 通过 Python 3.11+ 标准库 `tomllib` 只读解析 `config.toml`；`install` 与 `sync` 把 `[agents]` 下的 `default_subagent_model` 与可选 `default_subagent_reasoning_effort` 动态写入三个托管角色并并入原有 `version=3` 哈希，`status` 只读比较并提示是否需要同步，不写入。
+- `install`、`sync`、`status` 只读解析 `config.toml`；`install` 与 `sync` 把 `[agents]` 下的 `default_subagent_model` 与可选 `default_subagent_reasoning_effort` 动态写入三个托管角色并并入原有 `version=3` 哈希，`status` 只读比较并提示是否需要同步，不写入。
 - 未配置默认子代理模型时角色保持不绑定并明确警告；先前已固定模型而后从配置移除时，`install` 与 `sync` 拒绝静默降级。
-- 新增两条 Codex Hook（`PreToolUse` 与 `PreModelRequest`），合并写入全局 `hooks.json` 并配套 `codex-kit-guard.cjs`。Hook 仅写入磁盘，必须在 Codex 中审核并信任后才会运行。
+- 包含两条 Codex Hook（`PreToolUse` 与 `PreModelRequest`），合并写入全局 `hooks.json` 并配套 `codex-kit-guard.cjs`。Hook 仅写入磁盘，必须在 Codex 中审核并信任后才会运行。
 
 > 直接用提示词，见 [prompts/setup-subagent.md](prompts/setup-subagent.md)。三节提示词各自独立，可单独复制：第 1 节一键全局安装或更新，第 2 节按旧版项目清单清理，第 3 节全局卸载。
 
 ```text
 配置包/
 ├── README.md                      # 使用说明
-├── package.json                   # 可选，npm link 后注册全局命令 codex-kit
+├── package.json                   # 包信息与版本；直接 node 运行脚本，无需 npm install
 ├── docs/
 │   ├── guide.md                   # 图文手册（CC Switch 可选、安装、验证、模型排查、旧版清理、卸载）
 │   └── images/                    # 脱敏后的 CC Switch 界面截图
@@ -21,10 +21,11 @@ v3.2.0 沿用 v3 托管格式（`version=3`），可从 v3.0、v3.1 原地 `inst
 │   └── setup-subagent.md          # 提示词（第1节安装或更新，第2节旧版清理，第3节卸载）
 ├── scripts/
 │   ├── codex-kit.mjs              # 命令入口、全局规则与角色、Hook 接入
-│   ├── model.mjs                  # config.toml 只读提取与角色模型字段渲染
+│   ├── model.mjs                  # 随包 smol-toml 解析 config.toml 并渲染角色模型字段
 │   ├── guard.mjs                  # 托管 Hook 的计划与合并
 │   ├── files.mjs                  # 托管文件校验与原子写入
-│   └── legacy.mjs                 # v1/v2 旧项目清理
+│   ├── legacy.mjs                 # v1/v2 旧项目清理
+│   └── vendor/smol-toml/          # 随包 smol-toml 1.9.1（dist/index.cjs、LICENSE、说明）
 ├── templates/
 │   ├── AGENTS.md                  # 全局协作规则模板
 │   ├── codex-kit-guard.cjs        # 托管 Hook 配套脚本模板
@@ -51,10 +52,10 @@ v3.2.0 沿用 v3 托管格式（`version=3`），可从 v3.0、v3.1 原地 `inst
 
 ### 模型动态绑定与防静默降级
 
-- `install`、`sync`、`status` 需要本机有 Python 3.11+（依次尝试 `python`、`py -3`、`python3`，非 Windows 不使用 `py`），以隔离模式调用标准库 `tomllib` 只读解析 `$CODEX_HOME/config.toml`。脚本只读取 `[agents].default_subagent_model`、可选的 `[agents].default_subagent_reasoning_effort`，以及用于冲突提醒的 `[features].hooks`、现有内联 `[hooks]` 事件（忽略 `[hooks.state]`）。不解析非 TOML 文本，不读取顶层 `model` 作为子代理默认值，不修改 `config.toml`。
+- `install`、`sync`、`status` 需要 Node.js 18+，直接只读解析 `$CODEX_HOME/config.toml`。脚本只读取 `[agents].default_subagent_model`、可选的 `[agents].default_subagent_reasoning_effort`，以及用于冲突提醒的 `[features].hooks`、现有内联 `[hooks]` 事件（忽略 `[hooks.state]`）。不解析非 TOML 文本，不读取顶层 `model` 作为子代理默认值，不修改 `config.toml`。
 - `config.toml` 不存在或未设置 `default_subagent_model` 时，三个角色保持不绑定并输出明确警告。配置了 `default_subagent_model` 时，`model` 与可选的 `model_reasoning_effort` 写入受管角色。修改 `config.toml` 中的模型或推理设置后，需要运行 `codex-kit sync`（或 `install`）才会更新角色，`status` 会提示“需要同步”。
 - 如果受管角色已经写入固定模型，而 `config.toml` 之后不再设置 `default_subagent_model`，`install` 与 `sync` 会拒绝并保持原状，避免静默降级；`status` 会报告需要同步并给出警告。确需解除固定时，按报错提示先 `uninstall` 再 `install`。
-- `config.toml` 无效、字段类型不符或缺少可用 Python 时，脚本以抽象错误中止且不改动任何文件，不把 `config.toml` 内容输出到日志。`[features].hooks = false` 或已有内联 `[hooks]` 事件时会提醒冲突，但不修改 `config.toml`。
+- `config.toml` 无效或字段类型不符时，脚本以抽象错误中止且不改动任何文件，不把 `config.toml` 内容输出到日志。`[features].hooks = false` 或已有内联 `[hooks]` 事件时会提醒冲突，但不修改 `config.toml`。
 - `status` 在顶层 `model` 与 `[agents].default_subagent_model` 相同时提示“配置文件中主、子默认模型相同，实际会话可覆盖”，不显示模型值，也不阻止安装。
 - 角色固定值仍可能被会话、客户端或宿主覆盖。未配置默认模型时角色不绑定，套件无法判断或保证子代理实际使用的模型，也不承诺锁定路由。
 
@@ -67,24 +68,25 @@ v3.2.0 沿用 v3 托管格式（`version=3`），可从 v3.0、v3.1 原地 `inst
 
 ### 个人配置与错误保护
 
-`$CODEX_HOME/AGENTS.override.md` 非空时会遮蔽同目录的 `AGENTS.md`。`install` 与 `sync` 遇到非空 override、`agents/` 下的同名非托管角色、无效 `config.toml`、被改动的托管块或角色文件、无法识别或冲突的 Hook 状态时，会在改动任何文件前整体中止并保留现场。`uninstall` 不会被非空 override、同名非托管角色或无效 `config.toml` 阻止，也不读取 `config.toml`，不需要 Python。
+`$CODEX_HOME/AGENTS.override.md` 非空时会遮蔽同目录的 `AGENTS.md`。`install` 与 `sync` 遇到非空 override、`agents/` 下的同名非托管角色、无效 `config.toml`、被改动的托管块或角色文件、无法识别或冲突的 Hook 状态时，会在改动任何文件前整体中止并保留现场。`uninstall` 不会被非空 override、同名非托管角色或无效 `config.toml` 阻止，也不读取 `config.toml`。
 
-从 v3.0 或 v3.1 升级时直接执行 `install` 或 `sync` 即可，托管标记同为 `version=3`，不需要先卸载或清理。安装后各项目继续按各自指引工作。全局规则写明项目及子目录的适用指引优先，业务范围、代码风格、验证方法和 Git 交付要求仍以项目为准。纯问答、代码解释、方案讨论这类非编码对话由主代理直接回答，不拉起子代理。
+从 v3.0、v3.1 或 v3.2.0 升级时直接执行 `install` 或 `sync` 即可，托管标记同为 `version=3`，不需要先卸载或清理。安装后各项目继续按各自指引工作。全局规则写明项目及子目录的适用指引优先，业务范围、代码风格、验证方法和 Git 交付要求仍以项目为准。纯问答、代码解释、方案讨论这类非编码对话由主代理直接回答，不拉起子代理。
 
 ## 快速开始
 
-1. 准备 Node.js 18+ 与 Python 3.11+（`install`、`sync`、`status` 读取 `config.toml` 需要标准库 `tomllib`；`uninstall` 不依赖 `config.toml` 或 Python）。把配置包克隆到本机任意位置，例如 `git clone https://github.com/qq540491950/codex-kit.git ~/.codex/codex-kit-repo`（提示词自动使用这个路径）。想用 `codex-kit` 短命令，可在配置包目录执行一次 `npm link`，否则直接用 `node` 运行脚本。
-2. 先核对来源可信与版本，再预览、安装、复核状态并审核信任 Hook。
+1. 准备 Node.js 18+。把配置包克隆到本机任意位置，例如 `git clone --branch main https://github.com/qq540491950/codex-kit.git ~/.codex/codex-kit-repo`，也可直接使用可信本地目录；自动拉取或更新配置包需要 Git。
+2. 进入配置包目录，核对来源可信与版本，再预览、安装、复核状态并审核信任 Hook。手动安装无需 `npm link`，直接运行 `node scripts/codex-kit.mjs` 即可；只有想使用 `codex-kit` 短命令时才在配置包目录可选执行 `npm link`，移动或重新克隆目录后需在新目录重新执行 `npm link`，无需 `npm install`。
 
 ```bash
-# 先确认 package.json 的 version 为 3.2.0，来源可信；再确认 --help 首行以 codex-kit v3.2 · 开头
+cd ~/.codex/codex-kit-repo  # 或你使用的可信本地配置包目录
+# 确认 package.json 的 name 为 codex-subagent-kit、version 为 3.2.1；--help 首行以 codex-kit v3.2.1 · 开头
 node scripts/codex-kit.mjs --help
 node scripts/codex-kit.mjs install --dry-run
 node scripts/codex-kit.mjs install
 node scripts/codex-kit.mjs status
 ```
 
-`package.json` 的 `version` 应为 `3.2.0`，`--help` 与 `status` 首行应以 `codex-kit v3.2 · ` 开头。远端尚未发布 v3.2.0 时，自动拉取后版本核验会失败并停止，请改用用户明确指定的可信本地 v3.2.0 配置包，不要运行其他版本。`status` 仅反映磁盘上的托管状态，不代表 Hook 已被信任或已经生效。
+`package.json` 的 `version` 应为 `3.2.1`，`--help` 与 `status` 首行应以 `codex-kit v3.2.1 · ` 开头。远端尚未发布 v3.2.1 时，自动拉取后版本核验会失败并停止，请改用用户明确指定的可信本地 v3.2.1 配置包，不要运行旧脚本或手工改版本号。升级配置包或修改 `config.toml` 默认子代理设置后运行 `sync`。`status` 仅反映磁盘上的托管状态，不代表 Hook 已被信任或已经生效。
 
 3. 打开 Codex 桌面版“设置 → Hooks”或 CLI 的 `/hooks`，逐条审核并信任两条托管 Hook；套件不会自动信任。
 4. 新开一个 Codex 会话，发送下方验证提示词确认规则与角色生效。若 `status` 提示角色保持不绑定，或提示主、子默认模型相同，按实际用量核对，不要仅凭标签判断。
@@ -99,7 +101,7 @@ node scripts/codex-kit.mjs status
 | `install [--dry-run]` | 写入或更新全局规则托管块、三个角色（按 `config.toml` 动态绑定模型与推理设置）以及两条托管 Hook |
 | `sync [--dry-run]` | 与 `install` 相同的同步逻辑，补齐缺失文件，并在修改 `config.toml` 默认模型或推理设置后刷新角色。只使用当前本地模板，不拉取远端 |
 | `status` | 只读核对版本、全局规则、角色、托管 Hook、体积与旧版清单，并给出未绑定模型、主/子默认模型相同与 Hook 配置冲突提示；不表示 Hook 已被信任或生效 |
-| `uninstall [--dry-run]` | 只移除本工具托管的全局内容，包括规则块、三个托管角色、本工具的 Hook 条目、guard 脚本与状态文件。不读取 `config.toml`，不依赖 Python；保留块外个人内容、告警文件与其他 Hook 项（按 JSON 语义保留） |
+| `uninstall [--dry-run]` | 只移除本工具托管的全局内容，包括规则块、三个托管角色、本工具的 Hook 条目、guard 脚本与状态文件。不读取 `config.toml`；保留块外个人内容、告警文件与其他 Hook 项（按 JSON 语义保留） |
 | `cleanup --all [--dry-run]` | 仅用于旧版迁移，按 v1/v2 旧清单清理清单内各项目的旧配置。目录不存在时跳过并保留该条记录 |
 | `cleanup <目录> [--dry-run]` | 仅用于旧版迁移，按目录清理未登记在旧清单里的旧安装，不用于卸载 v3 全局配置 |
 
@@ -117,11 +119,11 @@ node scripts/codex-kit.mjs status
 | 顶层 `model` 与 `[agents].default_subagent_model` 相同 | `status` 提示“配置文件中主、子默认模型相同，实际会话可覆盖”，不显示模型值，不阻止安装 |
 | `[features].hooks = false` 或已有内联 `[hooks]` 事件 | 提醒冲突并保留 `config.toml`；`[hooks.state]` 不计为冲突 |
 | Hook 刚写入 | 仅落盘，需在 Codex 桌面版“设置 → Hooks”或 CLI `/hooks` 审核并信任，禁止自动信任 |
-| `config.toml` 无效、类型不符或缺少 Python 3.11+ | 报抽象错误并中止，不改动文件；`uninstall` 仍可执行 |
+| `config.toml` 无效或字段类型不符 | 报抽象错误并中止，不改动文件；`uninstall` 仍可执行 |
 
 ## 旧版 v1/v2 项目清理
 
-v1/v2 曾把角色或规则写进项目目录，与上文的 V1/V2 子代理工具接口不是同一概念。从 v1/v2 升级只需更新配置包并执行 `install` 写入全局，旧项目残留用清理命令处理。从 v3.0 或 v3.1 升级到 v3.2.0 会更新全局模板与哈希，并按配置写入角色模型、合并托管 Hook，同样不向项目写文件，不产生项目残留，无需清理。
+v1/v2 曾把角色或规则写进项目目录，与上文的 V1/V2 子代理工具接口不是同一概念。从 v1/v2 升级只需更新配置包并执行 `install` 写入全局，旧项目残留用清理命令处理。从 v3.0、v3.1 或 v3.2.0 升级到 v3.2.1 继续沿用 `version=3`，按当前模板与 `config.toml` 同步，同样不向项目写文件，不产生项目残留，无需清理。
 
 ```bash
 # 先预览旧清单内的全部项目
@@ -183,16 +185,17 @@ node ~/.codex/codex-kit-repo/scripts/codex-kit.mjs cleanup .
 
 ## 常见问题
 
-- **如何确认用的是 3.2**。先确认配置包来源可信，再核对 `package.json` 的 `name` 为 `codex-subagent-kit`、`version` 为 `3.2.0`；`--help` 首行应以 `codex-kit v3.2 · ` 开头，`status` 首行同样以 `codex-kit v3.2 · ` 开头。远端尚未发布 v3.2.0 时，自动拉取后版本校验会失败并停止，请改用用户明确指定的可信本地 v3.2.0 配置包，不要运行旧版本。
+- **如何确认用的是 3.2.1**。先确认配置包来源可信，再核对 `package.json` 的 `name` 为 `codex-subagent-kit`、`version` 为 `3.2.1`；`--help` 与 `status` 首行应以 `codex-kit v3.2.1 · ` 开头。远端尚未发布 v3.2.1 时，自动拉取后版本校验会失败并停止，请改用用户明确指定的可信本地 v3.2.1 配置包，不要运行旧脚本或手工改版本号。
 - **找不到 `researcher` / `implementer` / `tester`**。运行 `node scripts/codex-kit.mjs status` 查看三个角色是否“已托管且最新”，缺失时执行 `sync`，然后新开会话。
-- **提示缺少 Python 或 Python 版本过低**。`install`、`sync`、`status` 需要 Python 3.11+ 标准库 `tomllib` 只读解析 `config.toml`，请安装或升级 Python 后重试；脚本不会退化为正则解析，也不会在失败时改动文件。`uninstall` 不依赖 `config.toml` 或 Python。
+- **`config.toml` 报错或字段类型不符**。错误只给出抽象原因和文件路径，不显示配置值；按 TOML 语法与字段要求修正后重试。脚本在写入前中止且不改动文件，`uninstall` 不读取 `config.toml`，仍可执行。
+- **本机 Node.js 未安装或版本低于 18**。运行前用 `node --version` 确认 Node.js 18+，不足时先升级 Node.js；不需要 `npm install` 或额外解释器。
 - **角色没有绑定模型或提示未设置默认模型**。确认 `config.toml` 的 `[agents]` 下设置了 `default_subagent_model`，按需设置 `default_subagent_reasoning_effort`，再运行 `sync`。未设置时角色保持不绑定并警告，仍会安装拦截恢复 Hook；此时无法保证子代理实际使用的模型。
 - **修改模型或推理设置后角色没变**。`config.toml` 不会被脚本修改，修改后需运行 `sync`（或 `install`）刷新角色，再用 `status` 确认“已托管且最新”。
 - **移除默认模型后 `sync` 报错**。这是防止已固定模型被静默降级的保护。恢复配置或按提示先 `uninstall` 再 `install` 解除固定；不要手工编辑受管角色文件。
 - **Hook 为什么没有拦截**。两条 Hook 仅写入磁盘，需用户本人在 Codex 桌面版“设置 → Hooks”或 CLI `/hooks` 审核并信任后才会运行，更新 `hooks.json` 后可能需要重新审核；`config.toml` 的 `[features].hooks = false` 也会禁用 Hook。套件不会自动信任 Hook。告警文件只记录时间与事件名，达到 64 KiB 后停止写入，卸载时保留。`PreModelRequest` 在每次请求前同步启动本机 Node 观察，超时上限 3 秒，不拦截请求，也不承诺全量审计。
 - **`status` 提示主、子默认模型相同**。这只说明 `config.toml` 顶层 `model` 与 `[agents].default_subagent_model` 相同，实际会话仍可覆盖；提示不展示模型值，也不阻止安装。
 - **`hooks.json` 里已有自己的 Hook**。脚本只合并两条托管 Hook，非受管条目按 JSON 语义保留；状态文件不含个人 Hook 快照。`config.toml` 中若已有内联 `[hooks]` 事件或 `[features].hooks = false` 会提醒冲突但不改动。`[hooks.state]` 属于状态记录，不计为内联事件冲突。
-- **怀疑子代理没走预期模型**。界面模型标签不等于实际请求，以实际请求与用量统计核对。v3.2 会把 `config.toml` 的默认子代理模型动态写入角色，但角色固定值、Hook 与实际供应商路由仍可能受会话、客户端或聚合配置影响，套件不承诺锁定。V1 在线续派用 `send_input`，`resume_agent` 仅用于恢复旧线程且可能切回主模型；V2 用 `followup_task` 等接口续派，没有 `resume_agent`，`send_input` 不是 V2 续派接口。`PreToolUse` 在配置默认子代理模型时拦截 V1 `resume_agent` 恢复与显式其他模型派单，未配置默认模型时只有恢复拦截，不做模型比较；`PreModelRequest` 每次请求前同步启动本机 Node，只观察并记录到告警文件，短超时且不拦截请求，均需信任后才会运行。详见手册的模型排查与隔离实测（V2 在模型目录 v2 与 v1 下均观察到 B→B，V1 对照为 B→A）。
+- **怀疑子代理没走预期模型**。界面模型标签不等于实际请求，以实际请求与用量统计核对。v3.2.1 会把 `config.toml` 的默认子代理模型动态写入角色，但角色固定值、Hook 与实际供应商路由仍可能受会话、客户端或聚合配置影响，套件不承诺锁定。V1 在线续派用 `send_input`，`resume_agent` 仅用于恢复旧线程且可能切回主模型；V2 用 `followup_task` 等接口续派，没有 `resume_agent`，`send_input` 不是 V2 续派接口。`PreToolUse` 在配置默认子代理模型时拦截 V1 `resume_agent` 恢复与显式其他模型派单，未配置默认模型时只有恢复拦截，不做模型比较；`PreModelRequest` 每次请求前同步启动本机 Node，只观察并记录到告警文件，短超时且不拦截请求，均需信任后才会运行。详见手册的模型排查与隔离实测（V2 在模型目录 v2 与 v1 下均观察到 B→B，V1 对照为 B→A）。
 - **只能同时跑一个子代理**。`config.toml` 中 `[agents]` 的 `max_concurrent_threads_per_session` 是并发上限（旧别名 `max_threads`），未设置时由 Codex 默认决定，按需自行调整，套件不会修改它。
 - **旧项目里还有 `.codex/agents/implementer.toml`**。先预览再执行 `cleanup --all`，未登记在清单里的旧项目，进入其根目录用 `cleanup .`。
 - **脚本报错说某个文件被改动或冲突**。这是保护机制，脚本不会覆盖该文件。按报错核对对应文件后再决定后续操作。
