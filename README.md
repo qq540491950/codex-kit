@@ -20,7 +20,7 @@ v3.3.1 调整任务分级、派单、证据复用和审查规则，更新三个�
 
 准备 Node.js 18+。使用可信本地包执行全局安装时无需 Git、Python 或 `npm install`。从仓库获取配置包需要 Git。以下命令分步执行，遇到错误或来源不符时停止。
 
-首次下载时选一个不存在的目录。已有本地包可直接进入其根目录。更新已有克隆请按[手册的来源检查](docs/guide.md#方式-b-手动命令)操作。
+首次下载时选一个不存在的目录。已有本地包可直接进入其根目录。更新已有克隆请先按[手册的更新步骤](docs/guide.md#方式-b-手动命令)检查来源和本地文件。若旧版忽略了配置包根目录的个人 `AGENTS.md`，请在拉取前将它移到仓库外妥善保存。
 
 ```bash
 git clone --branch main https://github.com/qq540491950/codex-kit.git ~/.codex/codex-kit-repo
@@ -120,7 +120,14 @@ node scripts/codex-kit.mjs install --dry-run
 - **检查显示需要同步。** 先确认调用的是预期版本和全局目录。缺失或旧版文件可预览 `sync`。若遇到同名非托管角色、非空 `AGENTS.override.md` 或被修改的托管内容，先核实冲突，保留个人文件。
 - **默认模型未配置或与主模型相同。** 前者由 Codex 决定回退设置，守卫仅拦截恢复。后者只是配置提示。两种情况均不阻止安装。观察 Hook 只记录可识别的模型偏差。
 - **Hook 或角色没有生效。** 检查信任状态、`[features].hooks`、内联 Hook、全局目录和新会话。参阅[常见异常速查](docs/guide.md#常见异常速查)。
-- **如何验证仓库。** 在配置包根目录执行 `node --test`。测试使用临时目录，涉及 Git 的用例需要 Git。内置解析器的来源和校验见 [smol-toml 说明](scripts/vendor/smol-toml/README.md)。
+
+## 维护本仓库
+
+开发前请阅读根目录的 [AGENTS.md](AGENTS.md)，了解源码、测试和文档的维护规范。
+
+要修改安装给用户的全局规则，请编辑 [templates/AGENTS.md](templates/AGENTS.md)。角色和守卫脚本也从 `templates/` 生成。各文件的安装位置见[手册](docs/guide.md#二安装与更新)。
+
+在仓库根目录执行 `npm test` 或 `node --test` 运行完整回归。文件写入测试使用临时目录，涉及 Git 的用例需要 Git。内置解析器的来源和校验见 [smol-toml 说明](scripts/vendor/smol-toml/README.md)。
 
 ## 官方参考
 

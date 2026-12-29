@@ -72,6 +72,17 @@ test('default settings, role inheritance and user hook trust stay explicit', () 
   }
 });
 
+test('repository guidance links to the global template and documents the test entry points', () => {
+  const guidance = read('AGENTS.md');
+  includesAll(guidance, ['(templates/AGENTS.md)', 'templates/.codex/agents/', 'templates/codex-kit-guard.cjs',
+    'CODEX_HOME', 'CODEX_KIT_REGISTRY', 'npm test'], 'AGENTS.md');
+  const examples = [...guidance.matchAll(/`node --test ([^`\n]+)`/g)].map(m => m[1]);
+  assert.ok(examples.length > 0);
+  for (const file of examples) assert.ok(fs.statSync(path.join(root, file)).isFile(), file);
+  includesAll(guide.split('git pull --ff-only origin main')[0],
+    ['git status --porcelain --ignored -- AGENTS.md', '!! AGENTS.md'], 'guide');
+});
+
 test('five prompts can be copied independently and separate writing, inspection and live dispatch', () => {
   const sections = prompts.split(/^## \d+\. /m).slice(1);
   assert.equal(sections.length, 5);
@@ -85,9 +96,11 @@ test('five prompts can be copied independently and separate writing, inspection 
     includesAll(block, [pkg.name, 'node --version', 'scripts/codex-kit.mjs', 'kit --help',
       'kit status', 'CODEX_HOME', 'CODEX_SUBAGENT_KIT_DIR', '退出码'], label);
     if (i === 3) continue;
-    includesAll(block, ['https://github.com/qq540491950/codex-kit.git', 'git pull --ff-only origin main',
+    const pull = 'git pull --ff-only origin main';
+    includesAll(block, ['https://github.com/qq540491950/codex-kit.git', pull,
       'git rev-parse origin/main', 'git status --porcelain', 'kit ' + commands[i] + ' --dry-run',
       'git push', '保留现场并停止'], label);
+    includesAll(block.split(pull)[0], ['git status --porcelain --ignored -- AGENTS.md', '!! AGENTS.md'], label);
     const action = 'kit ' + commands[i];
     const afterPreview = block.split(action + ' --dry-run')[1];
     assert.ok(afterPreview.includes('执行 ' + action), label + ' missing execution after preview');
@@ -112,7 +125,7 @@ test('five prompts can be copied independently and separate writing, inspection 
 });
 
 test('local Markdown links, heading anchors, images and code fences resolve', () => {
-  const files = ['README.md', 'docs/guide.md', 'prompts/setup-subagent.md', 'CHANGELOG.md',
+  const files = ['AGENTS.md', 'README.md', 'docs/guide.md', 'prompts/setup-subagent.md', 'CHANGELOG.md',
     'templates/AGENTS.md', 'scripts/vendor/smol-toml/README.md'];
   for (const file of files) {
     const doc = read(file);

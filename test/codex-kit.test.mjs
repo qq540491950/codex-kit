@@ -210,14 +210,14 @@ test('runtime templates stay within explicit UTF-8 byte budgets', () => {
   }
 });
 
-test('local generated configuration ignore rules are root-scoped', () => {
-  const lines = read(new URL('../.gitignore', import.meta.url)).split(/\r?\n/);
-  for (const pattern of ['/AGENTS.md', '/HANDOFF.md', '/.codex/']) {
-    assert.ok(lines.includes(pattern), `missing root-scoped ignore pattern: ${pattern}`);
-  }
-  for (const pattern of ['AGENTS.md', 'HANDOFF.md', '.codex']) {
-    assert.ok(!lines.includes(pattern), `broad ignore pattern remains: ${pattern}`);
-  }
+test('Git keeps repository guidance and templates visible and ignores only the root handoff file', t => {
+  const { project, git } = fixture(t);
+  git('init', '-q');
+  write(path.join(project, '.gitignore'), read(new URL('../.gitignore', import.meta.url)));
+  const visible = ['AGENTS.md', 'templates/AGENTS.md', 'docs/HANDOFF.md',
+    ...roles.map(role => 'templates/.codex/agents/' + role + '.toml')];
+  const ignored = git('-c', 'core.excludesFile=', 'check-ignore', '--no-index', '--', 'HANDOFF.md', ...visible);
+  assert.equal(ignored.trim(), 'HANDOFF.md');
 });
 
 test('installed instructions retain review, evidence and role boundaries', t => {

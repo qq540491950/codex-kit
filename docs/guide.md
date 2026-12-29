@@ -50,11 +50,13 @@
 
 | 托管内容 | 位置 | v3.3.1 行为 |
 | --- | --- | --- |
-| 全局规则块 | `$CODEX_HOME/AGENTS.md` | 只增删 `codex-subagent-kit:begin-global version=3` 到 `end-global` 的托管块，块外个人内容原样保留 |
-| 三个角色 | `$CODEX_HOME/agents/researcher.toml`、`implementer.toml`、`tester.toml` | 首行带 `# codex-subagent-kit:managed version=3` 与模板哈希。角色均省略 `model` 和 `model_reasoning_effort`。`researcher` 的只读是职责约束，`sandbox_mode` 不改变宿主沙箱权限 |
+| [全局规则模板](../templates/AGENTS.md) | `$CODEX_HOME/AGENTS.md` | 只维护 `codex-subagent-kit:begin-global version=3` 到 `end-global` 的托管块，块外个人内容原样保留 |
+| `templates/.codex/agents/` 中的三个角色 | `$CODEX_HOME/agents/researcher.toml`、`implementer.toml`、`tester.toml` | 首行带 `# codex-subagent-kit:managed version=3` 与模板哈希。角色均省略 `model` 和 `model_reasoning_effort`。`researcher` 的只读是职责约束，`sandbox_mode` 不改变宿主沙箱权限 |
 | 两条 Codex Hook 与记录 | `$CODEX_HOME/hooks.json`、`codex-kit-guard.cjs`、`codex-kit-guard.state.json`、`codex-kit-alerts.jsonl` | 合并写入 `PreToolUse` 与 `PreModelRequest` 两条 Hook，非受管条目按 JSON 语义保留；状态文件只记录首次 `hooks.json` 是否存在、是否含 hooks 键、空事件名、格式与校验，不含个人 Hook 快照。仅落盘，需在 Codex 中审核并信任后才会运行，脚本不会自动信任 |
 
-告警文件仅在守卫记录事件时按需创建，缺少它不影响完整性。全局操作不修改 `config.toml`、自定义角色或项目 Git Hook。
+安装器使用 `templates/codex-kit-guard.cjs` 生成独立守卫脚本。告警文件仅在守卫记录事件时按需创建，缺少它不影响完整性。全局操作不修改 `config.toml`、自定义角色或项目 Git Hook。
+
+配置包根目录的 [AGENTS.md](../AGENTS.md) 用于指导仓库开发。安装器从 [templates/AGENTS.md](../templates/AGENTS.md) 读取全局协作规则。仅更新仓库开发规范时，已安装的用户无需执行 `sync`。
 
 ### 方式 A 用提示词让 Agent 完成
 
@@ -79,9 +81,12 @@ git rev-parse --show-toplevel
 git symbolic-ref --short HEAD
 git remote get-url origin
 git status --porcelain
+git status --porcelain --ignored -- AGENTS.md
 ```
 
-确认仓库根就是选定目录、分支为 `main`、origin 是上面的固定 HTTPS 仓库、工作区和暂存区干净，再快进更新。拉取后两个提交号须相同，最后一条命令应无输出。发现额外提交、本地改动或分叉时保留现场。
+旧版配置包可能忽略了根目录的 `AGENTS.md`。如果最后一条命令显示 `!! AGENTS.md`，先停止更新，将该个人文件移到仓库外妥善保存，核对内容后重新检查。请保留全局目录中的 `$CODEX_HOME/AGENTS.md`。
+
+确认仓库根就是选定目录、分支为 `main`、origin 是上面的固定 HTTPS 仓库、两条状态命令都无输出，再快进更新。拉取后两个提交号须相同，最后一条命令应无输出。发现额外提交、本地改动或分叉时保留现场。
 
 ```bash
 git pull --ff-only origin main

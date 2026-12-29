@@ -19,7 +19,9 @@
 
 1. 选择可信配置包
 先确认 Node.js 18+（node --version）。优先使用本次对话中用户明确指定的可信本地包，可离线使用，无需 Git 或 commit 来验证本地包本身。不得仅凭当前目录存在同名脚本就信任它。
-没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空，再执行 git pull --ff-only origin main。克隆或更新后重新核对以上四项，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
+没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空。
+仅在更新已有克隆时，拉取前还要在配置包根目录执行 git status --porcelain --ignored -- AGENTS.md。若显示 !! AGENTS.md，保留现场并停止，提醒用户将该个人文件移到仓库外妥善保存。仅当检查成功且无输出时执行 git pull --ff-only origin main。
+克隆或更新后重新核对仓库根目录、分支、来源和工作区状态，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
 核对 package.json 的 name 为 codex-subagent-kit、version 为 3.3.1 后才可运行脚本。下文 kit 表示用 node 调用该包 scripts/codex-kit.mjs 的绝对路径。kit --help 必须返回 0，首行以 codex-kit v3.3.1 · 开头，且列出 install、sync、status、uninstall。任何核验不符立即停止，不能手改版本或运行其他版本脚本。
 
 2. 记录现状
@@ -45,7 +47,9 @@
 
 1. 检查来源和运行环境
 先确认 Node.js 18+（node --version）。优先使用本次对话中用户明确指定的可信本地包，可离线使用，无需 Git 或 commit 来验证本地包本身。不得仅凭当前目录存在同名脚本就信任它。
-没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空，再执行 git pull --ff-only origin main。克隆或更新后重新核对以上四项，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
+没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空。
+仅在更新已有克隆时，拉取前还要在配置包根目录执行 git status --porcelain --ignored -- AGENTS.md。若显示 !! AGENTS.md，保留现场并停止，提醒用户将该个人文件移到仓库外妥善保存。仅当检查成功且无输出时执行 git pull --ff-only origin main。
+克隆或更新后重新核对仓库根目录、分支、来源和工作区状态，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
 核对 package.json 的 name 为 codex-subagent-kit、version 为 3.3.1 后才可运行脚本。下文 kit 表示用 node 调用该包 scripts/codex-kit.mjs 的绝对路径。kit --help 必须返回 0，首行以 codex-kit v3.3.1 · 开头，且列出 cleanup --all。不符则停止，不能改版本号。清理任何可访问的目录都需要 Git，即使目标为非 Git 目录，脚本也会调用 Git 判断仓库归属。正式预览前检查 git --version。
 
 2. 预览与记录
@@ -73,7 +77,9 @@ Git 项目先记录 git status --porcelain，再用 git rev-parse --git-common-d
 
 1. 选择可信配置包
 先确认 Node.js 18+（node --version）。优先使用本次对话中用户明确指定的可信本地包，可离线使用，无需 Git 或 commit 来验证本地包本身。不得仅凭当前目录存在同名脚本就信任它。
-没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空，再执行 git pull --ff-only origin main。克隆或更新后重新核对以上四项，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
+没有指定本地包时先检查 git --version。固定来源为 https://github.com/qq540491950/codex-kit.git，下载目录取非空的 CODEX_SUBAGENT_KIT_DIR，默认 ~/.codex/codex-kit-repo。目录不存在时创建必要的父目录，用 git clone --branch main 从固定来源克隆到该目录。复用已有目录时先在该目录核对 git rev-parse --show-toplevel 就是该目录、git symbolic-ref --short HEAD 为 main、git remote get-url origin 为固定 HTTPS 地址（仅允许末尾 .git 或斜杠差异）、git status --porcelain 为空。
+仅在更新已有克隆时，拉取前还要在配置包根目录执行 git status --porcelain --ignored -- AGENTS.md。若显示 !! AGENTS.md，保留现场并停止，提醒用户将该个人文件移到仓库外妥善保存。仅当检查成功且无输出时执行 git pull --ff-only origin main。
+克隆或更新后重新核对仓库根目录、分支、来源和工作区状态，并确认 git rev-parse HEAD 与 git rev-parse origin/main 相同。任一步失败或有额外本地提交，保留现场并停止，不重置或覆盖本地改动。不要回显含凭据的远端地址。
 核对 package.json 的 name 为 codex-subagent-kit、version 为 3.3.1 后才可运行脚本。下文 kit 表示用 node 调用该包 scripts/codex-kit.mjs 的绝对路径。kit --help 必须返回 0，首行以 codex-kit v3.3.1 · 开头，且列出 uninstall 和 status。任何核验不符则停止，不能改版本号。
 
 2. 卸载前记录
