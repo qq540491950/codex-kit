@@ -19,7 +19,7 @@ function includesAll(text, parts, label) {
   for (const part of parts) assert.ok(text.includes(part), label + ' missing ' + part);
 }
 
-test('current package version is consistent in instructions, prompts and latest release', () => {
+test('current package version matches instructions, prompts and newest changelog entry', () => {
   const current = 'v' + pkg.version;
   for (const [label, doc] of Object.entries({ readme, guide, prompts })) {
     assert.ok(doc.split('\n').slice(0, 3).join('\n').includes(current), label);
@@ -59,7 +59,7 @@ test('README command table and manual script examples agree with the CLI help', 
 test('default settings, role inheritance and user hook trust stay explicit', () => {
   for (const [label, doc] of Object.entries({ readme, guide })) {
     includesAll(doc, [...roles, 'default_subagent_model', 'default_subagent_reasoning_effort',
-      'v3.3.0', 'PreToolUse', 'PreModelRequest', '/hooks', '信任', 'codex-kit-guard.state.json',
+      'v3.3.0', 'v3.3.1', 'PreToolUse', 'PreModelRequest', '/hooks', '信任', 'codex-kit-guard.state.json',
       'codex-kit-alerts.jsonl', 'config.toml', 'CODEX_HOME'], label);
     assert.match(doc, /(?:默认模型|默认子代理模型|推理强度)[^。\n]*无需[^。\n]*(?:sync|同步)/);
     assert.doesNotMatch(doc, /(?:切换|修改|调整)[^。\n]{0,24}(?:模型|推理强度|默认子代理设置)[^。\n]{0,10}(?:必须|需要|需执行|后刷新)[^。\n]*(?:sync|同步|刷新)?/);
@@ -70,6 +70,24 @@ test('default settings, role inheritance and user hook trust stay explicit', () 
     assert.ok(template.includes('name = "' + role + '"'));
     assert.doesNotMatch(template, /^\s*(?:model|model_reasoning_effort)\s*=/m);
   }
+});
+
+test('routing examples retain conditional delegation, independent review and bounded waits', () => {
+  for (const [label, doc] of Object.entries({ readme, guide })) {
+    const text = doc.replaceAll('`', '');
+    includesAll(text, ['文件数仅供参考', '单代理', '不擅自接管', '在途不重复派发',
+      '有界等待', '必要结果未返回不得验收', '必需的独立回归未完成时', '不得判定验收通过'], label);
+    const medium = text.match(/^\| M[^\n]+/m)?.[0] ?? '';
+    const large = text.match(/^\| L[^\n]+/m)?.[0] ?? '';
+    assert.match(medium, /默认一名 implementer/, label);
+    assert.match(medium, /(?:缺口|缺失)[^。]*加 researcher/, label);
+    assert.match(medium, /补测[^。]*存疑[^。]*加 tester/, label);
+    assert.match(large, /researcher.*主代理定方案.*implementer.*tester 独立回归/, label);
+    assert.doesNotMatch(text, /S[^\n（]*（1[–-]2\s*个?文件|结束当前子任务|阻塞等待|第三次/);
+  }
+  includesAll(guide, ['仅验证时不编辑文件', '先重跑原复现步骤', '一致后才可复用构建产物',
+    '正常等待构建或测试不计停滞', '无新证据', '停止盲试', '不以固定次数强制继续',
+    '最多重试一次', '只补变化与证据', '不机械轮询', '未测'], 'guide');
 });
 
 test('repository guidance links to the global template and documents the test entry points', () => {
@@ -121,7 +139,8 @@ test('five prompts can be copied independently and separate writing, inspection 
   includesAll(inspect, ['只读', '不联网', '不派子代理', '未安装', '已安装（完整且最新）'], 'inspection');
   assert.doesNotMatch(inspect, /\bkit (?:install|sync|cleanup|uninstall)\b|git (?:clone|pull)/);
   includesAll(live, [...roles, '只新建一个', 'fork_context: false', 'fork_turns: "none"',
-    '省略 model 和 reasoning_effort', '不修改文件', '未验证'], 'live verification');
+    '省略 model 和 reasoning_effort', '不修改文件', '未验证', '允许派单', 'M 级默认',
+    'L 级谁独立回归', '等待在途结果', '关闭该子代理'], 'live verification');
 });
 
 test('local Markdown links, heading anchors, images and code fences resolve', () => {

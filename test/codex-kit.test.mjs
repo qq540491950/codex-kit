@@ -189,12 +189,6 @@ const globalBlock = (body, { keep = '1', eol = '\n' } = {}) =>
 const oldV2Role = (name, body) =>
   '# codex-subagent-kit:managed version=2 role=' + name + ' template_sha256=' + hash(body) + '\n\n' + body + '\n';
 
-const assertIncludes = (text, fragments, label) => {
-  for (const fragment of fragments) {
-    assert.ok(text.includes(fragment), `${label} is missing: ${fragment}`);
-  }
-};
-
 test('runtime templates stay within explicit UTF-8 byte budgets', () => {
   // These are deliberate maintenance budgets, with room for small rule updates.
   // Measure LF with one trailing newline, independent of checkout settings and managed headers.
@@ -220,143 +214,127 @@ test('Git keeps repository guidance and templates visible and ignores only the r
   assert.equal(ignored.trim(), 'HANDOFF.md');
 });
 
-test('installed instructions retain review, evidence and role boundaries', t => {
+function section(text, heading) {
+  const matches = text.split(/^## /m).filter(block => block.startsWith(heading + '\n'));
+  assert.equal(matches.length, 1, heading);
+  // Keep bullet boundaries so an unrelated rule cannot satisfy a missing condition.
+  return matches[0].slice(heading.length).replace(/[ \t`]+/g, ' ').trim();
+}
+
+function checkRules(text, patterns, label) {
+  for (const pattern of patterns) assert.match(text, pattern, label + ' missing ' + pattern);
+}
+
+test('installed instructions retain role boundaries and evidence without overriding window settings', t => {
   const { home, rules, role, ok } = fixture(t);
   const config = path.join(home, 'config.toml');
   const customWindow = 'model_context_window = 196608\r\nmodel_auto_compact_token_limit = 160000\r\n';
   write(config, customWindow);
   ok('install');
   assert.equal(read(config), customWindow);
-  const globalRules = read(rules);
-  assertIncludes(globalRules, [
-    '窗口 70%，或连续 2 轮无实质进展',
-    '派单写清目标、定位（文件:行号/符号）、契约',
-    '有独立工作才继续推进，没有可推进事项时收束当前回合并返回或结束当前子任务',
-    '收到新通知再继续，不机械轮询，不做无界等待',
-    '再次失败先核对根因和新增证据',
-    '没有新证据或重复同一失败时停止盲试',
-    '不以固定次数强制继续',
-    '复用可见且仍有效的信息',
-    '工具调用先限路径、符号或段落',
-    '原始退出码及失败/跳过/超时/截断',
-    '亲审本次全部实际 diff 与新增文件（含未跟踪）',
-    '返工仅复用确认未变的已审部分',
-    '不得暂存、提交或推送',
-  ], 'global instructions');
-  assert.doesNotMatch(globalRules, /阻塞等待|第三次/);
+  const installed = read(rules);
+  assert.equal(installed, globalBlock(templateText('AGENTS.md'), { keep: '0' }));
+  assert.match(installed, /仅主代理派单、终审和验收/);
 
-  // Check the effective TOML values, not text that could appear in a comment.
-  const agent = name => toml.parse(read(role(name)));
-  const researcher = agent('researcher');
-  const implementer = agent('implementer');
-  const tester = agent('tester');
-  assert.equal(researcher.sandbox_mode, 'read-only');
-  const roleContracts = {
+  // Inspect the parsed instructions, excluding descriptions and comments.
+  const contracts = {
     researcher: [
-      '从已知符号/文件:行号追踪待证问题',
-      '区分已有结论与自行核实的证据',
-      '精确 文件:行号 与简短要点',
+      /严格只读/, /不创建、修改或删除文件/, /不执行写入 Git.*持久化产物/,
+      /已有定位.*症状.*符号/, /证据足以.*停止扩展/, /独立核实.*推断/,
+      /文件:行号.*测试名.*日志事件/,
     ],
     implementer: [
-      '依据定位和契约定向读实现与关联接口',
-      '实际命令与结果摘要（证据及失败/跳过/超时/截断按全局规则保留）',
-      '实际 diff 与新增文件',
+      /核对契约.*工作区/, /只改允许范围/, /定向核实关联接口/, /冲突.*回报/,
+      /实际 diff 与新增文件/, /基础自检/, /按分工.*避免重复/, /返工.*复验受影响/,
+      /实测命令.*自检证据/, /按全局规则/,
     ],
     tester: [
-      '按被测行为定位用例',
-      '优先查看失败上下文',
-      '覆盖边界/异常/并发/回归',
-      '不 mock 核心逻辑或弱化断言',
-      '不修改业务源码',
-      '实际命令与通过/失败统计（证据及超时/截断按全局规则保留）',
+      /仅验证.*不编辑文件/, /只读.*不生成持久化产物/, /获准补测.*指定测试与夹具/,
+      /不修改业务源码/, /独立设计.*按风险.*边界.*异常.*并发.*回归/,
+      /不 mock 核心逻辑或弱化断言/, /优先查看失败上下文/,
+      /核实源码、依赖、构建参数和环境.*一致后才可复用构建产物/,
+      /L 级独立回归须亲自执行/, /复验.*重跑.*预期行为/,
+      /按全局规则.*实测命令.*统计/, /失败.*最小复现/,
     ],
   };
-  for (const { name, developer_instructions: instructions } of [researcher, implementer, tester]) {
-    assertIncludes(instructions, ['不再派发子任务', ...roleContracts[name]], `${name} instructions`);
-    assert.doesNotMatch(instructions, /窗口 70%|连续 2 轮/, `${name} repeats global context rule`);
-    assert.doesNotMatch(instructions, /git\s+(?:add|commit|push)/i, `${name} repeats global Git prohibition`);
-    assert.doesNotMatch(instructions, /暂存/, `${name} repeats global staging rule`);
-    assert.doesNotMatch(instructions, /验收/, `${name} repeats global acceptance declaration rule`);
-    assert.doesNotMatch(instructions, /原始退出码/, `${name} repeats global exit-code rule`);
-  }
-  assert.match(implementer.developer_instructions, /按全局规则保留/);
-  assert.match(tester.developer_instructions, /按全局规则保留/);
-});
-
-test('task routing no longer uses file count as a gate and retains mandatory roles', () => {
-  const rules = templateText('AGENTS.md');
-  const lines = rules.split('\n');
-  const tier = level => {
-    const entries = lines.filter(line => line.startsWith(`- **${level}`));
-    assert.equal(entries.length, 1, `expected one routing rule for ${level}`);
-    return entries[0];
-  };
-  const small = tier('S');
-  const medium = tier('M');
-  const large = tier('L');
-  assertIncludes(small, ['风险低', '多文件机械修改', '主代理默认不派单'], 'S routing');
-  assertIncludes(medium, ['1–2 个活跃子代理', '`researcher`', '`tester`'], 'M routing');
-  const mediumLarge = lines.find(line => line.includes('M/L'));
-  assert.ok(mediumLarge, 'missing M/L routing rule');
-  assertIncludes(mediumLarge, ['M/L', '`implementer`', '返工', '主代理不接管'], 'M/L routing');
-  assertIncludes(large, ['单文件涉及底层内存或并发风险', '`researcher`', '`implementer`', '`tester`', '独立回归'], 'L routing');
-  const sources = {
-    'templates/AGENTS.md': rules,
-    'README.md': read(new URL('../README.md', import.meta.url)),
-    'docs/guide.md': read(new URL('../docs/guide.md', import.meta.url)),
-  };
-  for (const [file, text] of Object.entries(sources)) {
-    const stale = text.match(/S[^\n（]*（1[–-]2\s*个?文件/);
-    assert.ok(!stale, `${file}: stale S file cap: ${stale?.[0]}`);
-    assert.match(text, /文件数仅供参考/);
+  for (const name of roles) {
+    const agent = toml.parse(read(role(name)));
+    assert.equal(agent.name, name);
+    if (name === 'researcher') assert.equal(agent.sandbox_mode, 'read-only');
+    for (const key of ['model', 'model_reasoning_effort']) assert.ok(!(key in agent), name + ' pins ' + key);
+    const instructions = agent.developer_instructions.replace(/[ \t]+/g, ' ');
+    checkRules(instructions, [/不再派发子任务/, ...contracts[name]], name);
+    assert.doesNotMatch(instructions, /窗口.*70%|连续[两2]轮|git\s+(?:add|commit|push)|暂存|验收|原始退出码/i);
   }
 });
 
-test('coordination, evidence reuse and repeated defects have separate safeguards', () => {
-  const lines = templateText('AGENTS.md').split('\n');
-  const rule = pattern => lines.find(line => pattern.test(line));
-  const coordination = rule(/在途任务/);
-  assert.match(coordination, /合并.*在途任务.*不重复派发/);
-  assert.match(coordination, /有独立工作才继续推进/);
-  assert.match(coordination, /没有可推进事项时收束当前回合并返回或结束当前子任务/);
-  assert.match(coordination, /收到新通知再继续/);
-  assert.match(coordination, /不机械轮询.*不做无界等待/);
-  assert.match(rule(/在线/), /在线.*复验.*关闭/);
-  assert.match(rule(/失联/), /不恢复.*在途写入/);
+const globalPolicy = templateText('AGENTS.md');
 
-  const reuse = rule(/复用测试结果/);
-  assert.match(reuse, /代码.*依赖.*环境.*参数.*覆盖.*成功.*证据/);
-  assert.match(reuse, /超时.*不复用.*强制.*高风险.*独立回归/);
-  assert.match(rule(/连接失败/), /最多重试 1 次/);
+test('routing distinguishes advice, investigation, verification and implementation', () => {
+  const routing = section(globalPolicy, '任务分级路由');
+  checkRules(routing, [
+    /纯问答.*方案讨论.*不派单.*不附验收/, /只读排查.*researcher.*仅验证.*tester/,
+    /不自动转入实现/, /只读时不落盘/, /风险.*复杂度.*工作量/, /文件数仅供参考/,
+    /M\/L 实现与返工交 implementer/, /会改文件的验证交子代理/,
+    /明确要求单代理.*保留.*验证要求/, /必需的独立回归未完成时.*不得判定验收通过/,
+    /角色意外不可用.*报告阻塞.*不得擅自接管或降级/,
+  ], 'routing');
+  assert.doesNotMatch(routing, /S[^。]*[1一][–-][2二]\s*个?文件/);
+  assert.doesNotMatch(routing, /单代理[^。\n]*(?:免除|跳过)独立回归|自检(?:可|可以)替代独立回归/);
+  const tiers = routing.split(/- \*\*([SML])\*\*/);
+  assert.deepEqual(tiers.filter((_, i) => i % 2), ['S', 'M', 'L']);
+  const [, , small, , medium, , large] = tiers;
+  checkRules(small, [/低风险/, /多文件机械修改/, /主代理默认不派单/, /自检.*返工.*验收/], 'S');
+  checkRules(medium, [
+    /默认一名 implementer/, /关键缺口才加 researcher/, /独立验证.*存疑才加 tester/, /活跃 1–2 名/,
+  ], 'M');
+  checkRules(large, [
+    /单文件.*底层内存.*并发风险/, /researcher.*主代理定方案.*implementer.*tester 独立回归/,
+  ], 'L');
+});
 
-  const failure = rule(/首次按证据修复/);
-  assert.ok(failure, 'missing evidence-triggered failure rule');
-  assert.match(failure, /再次失败先核对根因.*新增证据/);
-  assert.match(failure, /没有新证据或重复同一失败时停止盲试/);
-  assert.match(failure, /由主代理收束或调整方案/);
-  assert.match(failure, /有新证据时再决定返工或拆分/);
-  assert.match(failure, /不以固定次数强制继续/);
-  assert.doesNotMatch(failure, /第三次|不因次数放弃/);
+test('dispatch avoids duplicate work, premature completion and unsafe recovery', () => {
+  const dispatch = section(globalPolicy, '派单与协作');
+  checkRules(dispatch, [
+    /契约.*写入边界.*验证分工/, /定位.*症状.*已知事实.*待证问题/, /允许及排除路径.*验证方法/,
+    /默认独立上下文/, /fork_context: false/, /fork_turns: "none"/, /摘要不足.*继承/,
+    /写入互斥.*可并行/, /路径重叠.*共享构建.*必须串行/,
+    /合并同范围.*在途不重复派发/, /独立工作.*有界等待/, /收到结果后继续/,
+    /不机械轮询.*不无限等待/, /必要结果未返回不得验收/,
+    /续派在线.*只补变化与证据/, /V1.*send_input.*V2.*followup_task/, /复验.*及时关闭/,
+    /不调用 resume_agent 恢复/, /失联.*不恢复/, /在途写入.*排除冲突/, /不为续派读日志/,
+    /连接故障.*最多重试一次/, /省略 model 和 reasoning_effort/, /不硬编码模型或供应商/,
+    /Hook.*审核信任.*不能保证实际路由/,
+  ], 'dispatch');
+  assert.doesNotMatch(dispatch, /结束当前子任务|阻塞等待/);
+});
 
-  const guide = read(new URL('../docs/guide.md', import.meta.url));
-  const readme = read(new URL('../README.md', import.meta.url));
-  assert.match(guide, /有独立工作才继续推进，没有可推进事项时收束当前回合并返回或结束当前子任务/);
-  assert.match(guide, /没有新证据或重复同一失败时停止盲试/);
-  assert.match(guide, /不以固定次数强制继续/);
-  assert.match(readme, /有独立工作才继续推进，没有可推进事项时收束当前回合并返回或结束当前子任务/);
-  assert.match(readme, /收到新通知再继续，不机械轮询，不做无界等待/);
-  assert.match(readme, /同一业务缺陷首次按证据修复/);
-  assert.match(readme, /再次失败先核对根因和新增证据/);
-  assert.match(readme, /没有新证据或重复同一失败时停止盲试/);
-  assert.match(readme, /不以固定次数强制继续/);
-  for (const [file, text] of Object.entries({
-    'templates/AGENTS.md': lines.join('\n'),
-    'docs/guide.md': guide,
-    'README.md': readme,
-  })) {
-    assert.doesNotMatch(text, /阻塞等待/, `${file}: unbounded blocking wait remains`);
-    assert.doesNotMatch(text, /第三次/, `${file}: fixed third-attempt rule remains`);
-  }
+test('context pressure and repeated defects trigger separate evidence checks', () => {
+  const context = section(globalPolicy, '上下文与 Token 控制');
+  checkRules(context, [
+    /复用有效信息/, /路径.*符号.*定向读取/, /失败上下文/, /独立核实.*展开/,
+    /窗口 70%.*减少新输入/, /连续两轮.*验证进展.*重审方案/, /正常等待不计停滞/,
+    /难以继续才摘要交接/, /不查日志估算/, /工具或环境异常先排障/,
+    /首次据证修复/, /再次失败.*根因.*新增证据/, /无新证据或重复同一失败.*停止盲试/,
+    /主代理调整方案/, /有新证据.*返工或拆分/, /不以固定次数强制继续/,
+  ], 'context');
+  assert.doesNotMatch(context, /第三次|不因次数放弃/);
+});
+
+test('review, mandatory verification and Git authorization survive optimization', () => {
+  const review = section(globalPolicy, '验证与审查');
+  checkRules(review, [
+    /每项检查指定执行者/, /实际命令.*原始退出码/, /失败.*跳过.*超时.*截断.*未验证/,
+    /代码.*依赖.*环境.*参数一致/, /覆盖充分.*成功证据完整.*复用测试结果/,
+    /失败.*超时.*状态不明不复用/, /不得替代.*强制验证.*高风险验证.*独立回归/,
+    /主代理亲审全部实际 diff.*新增文件.*未跟踪/, /返工仅复用确认未变.*重审/,
+    /不凭摘要或过滤输出判通过/, /子代理不作验收或提交判断/,
+  ], 'review');
+  checkRules(section(globalPolicy, 'Git 与交付'), [
+    /子代理禁止 Git 写操作/, /不动用户暂存/, /不得暂存、提交或推送/,
+    /提交与推送分别须明确授权/, /验收结论不构成授权/, /只提交暂存内容.*保留原选择/,
+    /只要求推送.*不暂存、不提交/, /提交失败或未确认不推送/, /必要验证.*不得称可提交/,
+  ], 'Git');
 });
 
 test('global install upgrades existing v2 and v1 roles to v3 and refuses edited legacy roles', t => {
@@ -619,9 +597,9 @@ test('cleanup reports an invalid registry JSON once with its path and touches no
 const pkg = JSON.parse(read(fileURLToPath(new URL('../package.json', import.meta.url))));
 const release = 'codex-kit v' + pkg.version;
 
-test('help and status report the exact package 3.3.1 release line for the isolated home', t => {
+test('help and status report the exact package 3.4.0 release line for the isolated home', t => {
   const { home, ok } = fixture(t);
-  assert.equal(pkg.version, '3.3.1');
+  assert.equal(pkg.version, '3.4.0');
   const helpFirst = ok('--help').split('\n')[0];
   assert.ok(helpFirst.startsWith(release + ' ·'), helpFirst);
   const statusFirst = ok('status').split('\n')[0];
