@@ -241,10 +241,12 @@ test('installed instructions retain role boundaries and evidence without overrid
     researcher: [
       /严格只读/, /不创建、修改或删除文件/, /不执行写入 Git.*持久化产物/,
       /已有定位.*症状.*符号/, /证据足以.*停止扩展/, /独立核实.*推断/,
+      /区分候选原因/, /已排除.*无新线索不重查.*独立核实.*除外/,
       /文件:行号.*测试名.*日志事件/,
     ],
     implementer: [
       /核对契约.*工作区/, /只改允许范围/, /定向核实关联接口/, /冲突.*回报/,
+      /派单定位和证据/, /授权范围内补齐配套测试/, /返工.*失败证据.*本轮差异/,
       /实际 diff 与新增文件/, /基础自检/, /按分工.*避免重复/, /返工.*复验受影响/,
       /实测命令.*自检证据/, /按全局规则/,
     ],
@@ -252,6 +254,7 @@ test('installed instructions retain role boundaries and evidence without overrid
       /仅验证.*不编辑文件/, /只读.*不生成持久化产物/, /获准补测.*指定测试与夹具/,
       /不修改业务源码/, /独立设计.*按风险.*边界.*异常.*并发.*回归/,
       /不 mock 核心逻辑或弱化断言/, /优先查看失败上下文/,
+      /对照已有覆盖补缺/, /同类失败.*保留各失败用例及差异/,
       /核实源码、依赖、构建参数和环境.*一致后才可复用构建产物/,
       /L 级独立回归须亲自执行/, /复验.*重跑.*预期行为/,
       /按全局规则.*实测命令.*统计/, /失败.*最小复现/,
@@ -264,7 +267,7 @@ test('installed instructions retain role boundaries and evidence without overrid
     for (const key of ['model', 'model_reasoning_effort']) assert.ok(!(key in agent), name + ' pins ' + key);
     const instructions = agent.developer_instructions.replace(/[ \t]+/g, ' ');
     checkRules(instructions, [/不再派发子任务/, ...contracts[name]], name);
-    assert.doesNotMatch(instructions, /窗口.*70%|连续[两2]轮|git\s+(?:add|commit|push)|暂存|验收|原始退出码/i);
+    assert.doesNotMatch(instructions, /窗口.*\d+%|轮工具交互|连续[两2]轮|git\s+(?:add|commit|push)|暂存|验收|原始退出码/i);
   }
 });
 
@@ -275,18 +278,22 @@ test('routing distinguishes advice, investigation, verification and implementati
   checkRules(routing, [
     /纯问答.*方案讨论.*不派单.*不附验收/, /只读排查.*researcher.*仅验证.*tester/,
     /不自动转入实现/, /只读时不落盘/, /风险.*复杂度.*工作量/, /文件数仅供参考/,
-    /M\/L 实现与返工交 implementer/, /会改文件的验证交子代理/,
+    /M 级委派实现后.*implementer 负责返工/, /L 级实现与返工交 implementer/,
+    /常规配套测试由实现者补齐.*独立补测交 tester/,
     /明确要求单代理.*保留.*验证要求/, /必需的独立回归未完成时.*不得判定验收通过/,
     /角色意外不可用.*报告阻塞.*不得擅自接管或降级/,
   ], 'routing');
   assert.doesNotMatch(routing, /S[^。]*[1一][–-][2二]\s*个?文件/);
+  assert.doesNotMatch(routing, /M\/L 实现与返工交|会改文件的验证交子代理/);
   assert.doesNotMatch(routing, /单代理[^。\n]*(?:免除|跳过)独立回归|自检(?:可|可以)替代独立回归/);
   const tiers = routing.split(/- \*\*([SML])\*\*/);
   assert.deepEqual(tiers.filter((_, i) => i % 2), ['S', 'M', 'L']);
   const [, , small, , medium, , large] = tiers;
   checkRules(small, [/低风险/, /多文件机械修改/, /主代理默认不派单/, /自检.*返工.*验收/], 'S');
   checkRules(medium, [
-    /默认一名 implementer/, /关键缺口才加 researcher/, /独立验证.*存疑才加 tester/, /活跃 1–2 名/,
+    /定位、影响面和验证路径明确.*主代理.*直接实现、自检和返工/,
+    /否则默认一名 implementer.*减少总工作量/, /关键缺口才加 researcher/,
+    /独立补测.*独立验证.*存疑才加 tester/, /活跃 1–2 名/,
   ], 'M');
   checkRules(large, [
     /单文件.*底层内存.*并发风险/, /researcher.*主代理定方案.*implementer.*tester 独立回归/,
@@ -297,11 +304,13 @@ test('dispatch avoids duplicate work, premature completion and unsafe recovery',
   const dispatch = section(globalPolicy, '派单与协作');
   checkRules(dispatch, [
     /契约.*写入边界.*验证分工/, /定位.*症状.*已知事实.*待证问题/, /允许及排除路径.*验证方法/,
+    /可复用证据和已排除路径.*只派剩余工作/,
     /默认独立上下文/, /fork_context: false/, /fork_turns: "none"/, /摘要不足.*继承/,
     /写入互斥.*可并行/, /路径重叠.*共享构建.*必须串行/,
     /合并同范围.*在途不重复派发/, /独立工作.*有界等待/, /收到结果后继续/,
     /不机械轮询.*不无限等待/, /必要结果未返回不得验收/,
     /续派在线.*只补变化与证据/, /V1.*send_input.*V2.*followup_task/, /复验.*及时关闭/,
+    /上下文已长.*剩余工作可独立.*减少输入.*原任务结束.*核对落盘结果.*排除在途写入.*同角色独立上下文/,
     /不调用 resume_agent 恢复/, /失联.*不恢复/, /在途写入.*排除冲突/, /不为续派读日志/,
     /连接故障.*最多重试一次/, /省略 model 和 reasoning_effort/, /不硬编码模型或供应商/,
     /Hook.*审核信任.*不能保证实际路由/,
@@ -313,8 +322,12 @@ test('context pressure and repeated defects trigger separate evidence checks', (
   const context = section(globalPolicy, '上下文与 Token 控制');
   checkRules(context, [
     /复用有效信息/, /路径.*符号.*定向读取/, /失败上下文/, /独立核实.*展开/,
-    /窗口 70%.*减少新输入/, /连续两轮.*验证进展.*重审方案/, /正常等待不计停滞/,
-    /难以继续才摘要交接/, /不查日志估算/, /工具或环境异常先排障/,
+    /合并相关查询.*探索.*20 条匹配.*100 行.*长行/, /避免逐行来回读/,
+    /阶段或约 10 轮工具交互.*完成条件.*剩余缺口/, /无需额外调用或例行汇报/,
+    /调研证据充分即返回.*实施和验证须完成约定工作与检查.*受阻.*未完成项/,
+    /窗口 40%.*减少新输入/, /不可见时按阶段检查.*不查日志估算/,
+    /交接.*契约.*权限边界.*证据位置.*待办与风险/, /软预算.*不因此截断必要读取、审查或验证/,
+    /连续两轮.*验证进展.*重审方案/, /正常等待不计停滞/, /工具或环境异常先排障/,
     /首次据证修复/, /再次失败.*根因.*新增证据/, /无新证据或重复同一失败.*停止盲试/,
     /主代理调整方案/, /有新证据.*返工或拆分/, /不以固定次数强制继续/,
   ], 'context');
@@ -597,9 +610,9 @@ test('cleanup reports an invalid registry JSON once with its path and touches no
 const pkg = JSON.parse(read(fileURLToPath(new URL('../package.json', import.meta.url))));
 const release = 'codex-kit v' + pkg.version;
 
-test('help and status report the exact package 3.4.0 release line for the isolated home', t => {
+test('help and status report the exact package 3.5.0 release line for the isolated home', t => {
   const { home, ok } = fixture(t);
-  assert.equal(pkg.version, '3.4.0');
+  assert.equal(pkg.version, '3.5.0');
   const helpFirst = ok('--help').split('\n')[0];
   assert.ok(helpFirst.startsWith(release + ' ·'), helpFirst);
   const statusFirst = ok('status').split('\n')[0];

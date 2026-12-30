@@ -59,7 +59,7 @@ test('README command table and manual script examples agree with the CLI help', 
 test('default settings, role inheritance and user hook trust stay explicit', () => {
   for (const [label, doc] of Object.entries({ readme, guide })) {
     includesAll(doc, [...roles, 'default_subagent_model', 'default_subagent_reasoning_effort',
-      'v3.3.0', 'v3.3.1', 'PreToolUse', 'PreModelRequest', '/hooks', '信任', 'codex-kit-guard.state.json',
+      'v3.3.0', 'v3.3.1', 'v3.4.0', 'PreToolUse', 'PreModelRequest', '/hooks', '信任', 'codex-kit-guard.state.json',
       'codex-kit-alerts.jsonl', 'config.toml', 'CODEX_HOME'], label);
     assert.match(doc, /(?:默认模型|默认子代理模型|推理强度)[^。\n]*无需[^。\n]*(?:sync|同步)/);
     assert.doesNotMatch(doc, /(?:切换|修改|调整)[^。\n]{0,24}(?:模型|推理强度|默认子代理设置)[^。\n]{0,10}(?:必须|需要|需执行|后刷新)[^。\n]*(?:sync|同步|刷新)?/);
@@ -79,13 +79,17 @@ test('routing examples retain conditional delegation, independent review and bou
       '有界等待', '必要结果未返回不得验收', '必需的独立回归未完成时', '不得判定验收通过'], label);
     const medium = text.match(/^\| M[^\n]+/m)?.[0] ?? '';
     const large = text.match(/^\| L[^\n]+/m)?.[0] ?? '';
-    assert.match(medium, /默认一名 implementer/, label);
+    assert.match(medium, /定位、影响面和验证路径明确.*主代理.*直接处理.*否则默认一名 implementer/, label);
     assert.match(medium, /(?:缺口|缺失)[^。]*加 researcher/, label);
-    assert.match(medium, /补测[^。]*存疑[^。]*加 tester/, label);
+    assert.match(medium, /独立补测[^。]*存疑[^。]*加 tester/, label);
+    includesAll(text, ['配套测试', '软预算'], label);
+    assert.doesNotMatch(text, /M\/L (?:的)?实现|窗口 70%/);
     assert.match(large, /researcher.*主代理定方案.*implementer.*tester 独立回归/, label);
     assert.doesNotMatch(text, /S[^\n（]*（1[–-]2\s*个?文件|结束当前子任务|阻塞等待|第三次/);
   }
   includesAll(guide, ['仅验证时不编辑文件', '先重跑原复现步骤', '一致后才可复用构建产物',
+    '20 条匹配或 100 行', '约 10 轮工具交互', '窗口 40%', '排除在途写入', '同角色独立上下文',
+    '要求独立核实的路径仍须查证', '实施和验证须完成约定工作与检查', '受阻时列明未完成项',
     '正常等待构建或测试不计停滞', '无新证据', '停止盲试', '不以固定次数强制继续',
     '最多重试一次', '只补变化与证据', '不机械轮询', '未测'], 'guide');
 });
@@ -139,7 +143,7 @@ test('five prompts can be copied independently and separate writing, inspection 
   includesAll(inspect, ['只读', '不联网', '不派子代理', '未安装', '已安装（完整且最新）'], 'inspection');
   assert.doesNotMatch(inspect, /\bkit (?:install|sync|cleanup|uninstall)\b|git (?:clone|pull)/);
   includesAll(live, [...roles, '只新建一个', 'fork_context: false', 'fork_turns: "none"',
-    '省略 model 和 reasoning_effort', '不修改文件', '未验证', '允许派单', 'M 级默认',
+    '省略 model 和 reasoning_effort', '不修改文件', '未验证', '允许派单', 'M 级何时由主代理直接处理及何时派单',
     'L 级谁独立回归', '等待在途结果', '关闭该子代理'], 'live verification');
 });
 
